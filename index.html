@@ -205,45 +205,65 @@
     </div>
   </main>
 
-  <!-- Logic Firebase Authentication: Đăng nhập Google & Chuyển hướng sang dashboard.html -->
+  <!-- Logic Firebase Authentication: Đồng bộ qua ./auth.js & Chuyển hướng sang ./dashboard.html -->
   <script type="module">
-    import { signInWithPopup, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-    import { auth, googleProvider } from "./firebase-config.js";
+    import { onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+    import { auth } from "./firebase-config.js";
+    import { loginWithGooglePopup, syncUserProfileToFirestore } from "./auth.js";
 
     const loginBtn = document.getElementById("btn-google-login");
     const loginBtnText = document.getElementById("btn-google-login-text");
     const statusBox = document.getElementById("login-status-box");
+    let isManualLoginInProgress = false;
 
     function showStatus(message, type) {
+      if (!statusBox) return;
       statusBox.textContent = message;
       statusBox.className = "login-status-msg " + type;
     }
 
-    // 1. Nếu người dùng đã có phiên đăng nhập từ trước, tự động chuyển thẳng sang dashboard.html
-    onAuthStateChanged(auth, (user) => {
-      if (user) {
-        window.location.href = "dashboard.html";
-      }
-    });
-
-    // 2. Sự kiện bấm nút "Đăng nhập bằng Google" -> Mở Pop-up -> Thành công thì chuyển sang dashboard.html
-    loginBtn.addEventListener("click", async () => {
-      try {
-        loginBtn.disabled = true;
-        loginBtnText.textContent = "Đang xác thực với Google...";
-
-        const result = await signInWithPopup(auth, googleProvider);
-        if (result && result.user) {
-          showStatus("Đăng nhập thành công! Đang chuyển hướng tới dashboard.html...", "success");
-          window.location.href = "dashboard.html";
+    if (!auth) {
+      if (loginBtn) loginBtn.disabled = true;
+      showStatus(
+        "Hệ thống xác thực Firebase chưa sẵn sàng. Vui lòng kiểm tra cấu hình trong firebase-config.js.",
+        "error"
+      );
+    } else {
+      // 1. Nếu người dùng đã có phiên đăng nhập từ trước, đồng bộ hồ sơ và chuyển sang ./dashboard.html
+      onAuthStateChanged(auth, async (user) => {
+        if (user && !isManualLoginInProgress) {
+          await syncUserProfileToFirestore(user);
+          window.location.href = "./dashboard.html";
         }
-      } catch (error) {
-        console.error("Lỗi đăng nhập Google:", error);
-        loginBtn.disabled = false;
-        loginBtnText.textContent = "Đăng nhập bằng Google";
-        showStatus("Đăng nhập thất bại: " + error.message, "error");
+      });
+
+      // 2. Sự kiện bấm nút "Đăng nhập bằng Google" -> Gọi hàm chuẩn từ ./auth.js -> Thành công chuyển sang ./dashboard.html
+      if (loginBtn) {
+        loginBtn.addEventListener("click", async () => {
+          isManualLoginInProgress = true;
+          loginBtn.disabled = true;
+          if (loginBtnText) loginBtnText.textContent = "Đang xác thực với Google...";
+          if (statusBox) {
+            statusBox.className = "login-status-msg";
+            statusBox.textContent = "";
+          }
+
+          const user = await loginWithGooglePopup();
+          if (user) {
+            showStatus("Đăng nhập thành công! Đang chuyển hướng tới trang học tập...", "success");
+            window.location.href = "./dashboard.html";
+          } else {
+            isManualLoginInProgress = false;
+            loginBtn.disabled = false;
+            if (loginBtnText) loginBtnText.textContent = "Đăng nhập bằng Google";
+            showStatus(
+              "Đăng nhập không thành công hoặc cửa sổ xác thực đã đóng. Vui lòng thử lại.",
+              "error"
+            );
+          }
+        });
       }
-    });
+    }
   </script>
 </body>
 </html>

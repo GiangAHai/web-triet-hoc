@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;0,800;1,400&family=Merriweather:ital,wght@0,700;1,400&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="./style.css">
   <!-- Thư viện Mozilla PDF.js (v3.11.174 UMD qua CDN) cho Native Web Slide Viewer -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 </head>
@@ -749,14 +749,30 @@
   <!-- Điểm neo cho Trợ giảng AI Coze -->
   <div id="ai-chat-container"></div>
 
-  <!-- Kết nối ES Module với app.js (tự động import firebase-config.js và auth.js) -->
-  <script type="module" src="app.js"></script>
+  <!-- Kết nối ES Module với ./app.js (tự động import ./firebase-config.js và ./auth.js) -->
+  <script type="module" src="./app.js"></script>
 
   <!-- MÃ NHÚNG COZE WEB SDK -->
   <script src="https://sf-cdn.coze.com/obj/unpkg-va/flow-platform/chat-app-sdk/1.1.0-beta.0/libs/oversea/index.js"></script>
   <script>
     document.addEventListener("DOMContentLoaded", function () {
-      if (window.CozeWebSDK) {
+      /**
+       * CẢNH BÁO BẢO MẬT (SECURITY WARNING):
+       * Tuyệt đối KHÔNG đặt trực tiếp chuỗi Personal Access Token thật vào mã nguồn công khai trên GitHub.
+       * Vui lòng thu hồi (revoke) mọi token cũ đã từng lộ trên Coze Console.
+       * Chỉ cấp token hợp lệ qua biến cấu hình cục bộ hoặc dịch vụ cấp phát token tạm thời khi sử dụng.
+       */
+      var COZE_PAT_TOKEN = "";
+      var hasValidCozeToken =
+        typeof COZE_PAT_TOKEN === "string" &&
+        COZE_PAT_TOKEN.trim() !== "" &&
+        COZE_PAT_TOKEN.indexOf("YOUR_") === -1;
+
+      if (!hasValidCozeToken || !window.CozeWebSDK) {
+        return;
+      }
+
+      try {
         new window.CozeWebSDK.WebChatClient({
           config: {
             bot_id: "7703178771137855493"
@@ -769,12 +785,14 @@
           },
           auth: {
             type: "token",
-            token: "pat_2uC8DBrHZrz6gdIEoEB0aga5i1WxrDnt7F8gzQxMOTySPtez9rd9U8FZNz3XtdjO",
+            token: COZE_PAT_TOKEN,
             onRefreshToken: function () {
-              return "pat_2uC8DBrHZrz6gdIEoEB0aga5i1WxrDnt7F8gzQxMOTySPtez9rd9U8FZNz3XtdjO";
+              return COZE_PAT_TOKEN;
             }
           }
         });
+      } catch (err) {
+        console.error("[Coze SDK Error] Không thể khởi tạo Trợ giảng AI Coze:", err);
       }
     });
   </script>

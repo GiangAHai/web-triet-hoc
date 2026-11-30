@@ -3,22 +3,88 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Hàm kiểm tra người dùng đã đăng nhập hợp lệ và đúng là chủ sở hữu của {uid}
+    // Kiểm tra người dùng đã đăng nhập hợp lệ và đúng là chủ sở hữu của {uid}
     function isOwner(uid) {
       return request.auth != null && request.auth.uid == uid;
     }
 
+    // Đảm bảo trường uid trong dữ liệu ghi lên (nếu có) khớp với {uid} của đường dẫn
+    function isValidUidField(uid) {
+      return !('uid' in request.resource.data) || request.resource.data.uid == uid;
+    }
+
+    // Kiểm tra điểm số hợp lệ theo thang điểm 10 (0..10)
+    function isScore0To10(val) {
+      return val is number && val >= 0 && val <= 10;
+    }
+
     // 1. Bảo vệ hồ sơ cá nhân của sinh viên: users/{uid}
     match /users/{uid} {
-      allow read, write: if isOwner(uid);
+      allow read: if isOwner(uid);
+      allow create, update: if isOwner(uid)
+        && isValidUidField(uid)
+        && (!('displayName' in request.resource.data) || request.resource.data.displayName is string)
+        && (!('email' in request.resource.data) || request.resource.data.email is string)
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string);
 
-      // 2. Bảo vệ tiến độ tự học từng chương: users/{uid}/progress/{chapter_id}
+      // 2. Bảo vệ tiến độ tự học từng chương & trạng thái Flashcards: users/{uid}/progress/{chapter_id}
       match /progress/{chapter_id} {
-        allow read, write: if isOwner(uid);
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidUidField(uid)
+          && (!('lastScore' in request.resource.data) || isScore0To10(request.resource.data.lastScore))
+          && (!('highestScore' in request.resource.data) || isScore0To10(request.resource.data.highestScore))
+          && (!('lastEssayScore' in request.resource.data) || isScore0To10(request.resource.data.lastEssayScore))
+          && (!('highestEssayScore' in request.resource.data) || isScore0To10(request.resource.data.highestEssayScore))
+          && (!('accuracyPercent' in request.resource.data) || (request.resource.data.accuracyPercent is number && request.resource.data.accuracyPercent >= 0 && request.resource.data.accuracyPercent <= 100))
+          && (!('completedLessons' in request.resource.data) || (request.resource.data.completedLessons is list && request.resource.data.completedLessons.size() <= 50));
+      }
+
+      // 3. Bảo vệ lịch sử bài thi thử tổng hợp: users/{uid}/mock_exams/{exam_id}
+      match /mock_exams/{exam_id} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidUidField(uid)
+          && isScore0To10(request.resource.data.score10)
+          && request.resource.data.correctCount is number
+          && request.resource.data.correctCount >= 0
+          && request.resource.data.totalQuestions is number
+          && request.resource.data.totalQuestions >= 1
+          && request.resource.data.correctCount <= request.resource.data.totalQuestions;
+      }
+
+      // 4. Bảo vệ dữ liệu học tập bổ trợ (mistakes, last_reading, streak): users/{uid}/learning_data/{doc_id}
+      match /learning_data/{doc_id} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidUidField(uid)
+          && (
+            (doc_id == 'mistakes'
+              && request.resource.data.questionIds is list
+              && request.resource.data.questionIds.size() <= 200)
+            || (doc_id == 'last_reading'
+              && request.resource.data.lessonId is string
+              && request.resource.data.pdfPage is number
+              && request.resource.data.pdfPage >= 1)
+            || (doc_id == 'streak'
+              && request.resource.data.currentStreak is number
+              && request.resource.data.currentStreak >= 0)
+          );
+      }
+
+      // 5. Bảo vệ ghi chú cá nhân theo chuyên đề: users/{uid}/notes/{lesson_id}
+      match /notes/{lesson_id} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidUidField(uid)
+          && request.resource.data.lessonId == lesson_id
+          && request.resource.data.content is string
+          && request.resource.data.content.size() <= 20000;
+        allow delete: if isOwner(uid);
       }
     }
 
-    // 3. Khóa toàn bộ các đường dẫn khác không nằm trong thiết kế
+    // 6. Khóa toàn bộ các đường dẫn khác không nằm trong thiết kế
     match /{document=**} {
       allow read, write: if false;
     }

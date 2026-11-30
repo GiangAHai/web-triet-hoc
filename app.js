@@ -12,12 +12,10 @@
  * ============================================================================
  */
 
-import { onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import {
   doc,
   setDoc,
   getDoc,
-  addDoc,
   getDocs,
   collection,
   query,
@@ -25,11 +23,14 @@ import {
   limit,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { auth, db } from "./firebase-config.js";
+import { db } from "./firebase-config.js";
 import {
   CURRICULUM_CHAPTERS,
+  initAuthStateObserver,
+  logoutStudent,
   fetchStudentProgress,
   saveQuizProgressToFirestore,
+  saveEssayProgressToFirestore,
   saveCompletedLessonsToFirestore,
   showFriendlyBanner
 } from "./auth.js";
@@ -40,7 +41,7 @@ if (typeof window !== "undefined" && window.pdfjsLib) {
     "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
 }
 
-const DEFAULT_SLIDE_PDF_PATH = "assets/slides/slide-triet-hoc.pdf";
+const DEFAULT_SLIDE_PDF_PATH = "./assets/slides/slide-triet-hoc.pdf";
 const DEFAULT_TOTAL_SLIDE_PAGES = 388;
 const DEFAULT_AVATAR_SVG =
   "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 24 24' fill='%231E3A8A'><circle cx='12' cy='8' r='4' fill='%23FCD34D'/><path d='M4 20c0-4 4-6 8-6s8 2 8 6' fill='%23FFFFFF'/></svg>";
@@ -74,6 +75,13 @@ let ALL_QUIZ_QUESTIONS = [];
 let ESSAY_PROMPTS_DATA = [];
 let ALL_FLASHCARDS = [];
 
+/* Chỉ mục tìm kiếm tiền xử lý 1 lần khi nạp data.json */
+let SEARCH_INDEX = {
+  lessons: [],
+  questions: [],
+  flashcards: []
+};
+
 /* Trạng thái Tính năng 1: Thẻ ghi nhớ (Flashcards 3D) */
 let activePracticeModeId = "practice-pane-single";
 let fcChapterFilter = "all";
@@ -102,6 +110,8 @@ let lastReadingState = null;
 let lastReadingSaveTimer = null;
 let isInitialLessonBootstrap = true;
 let notesCacheByLesson = {};
+let lastSavedNotesByLesson = {};
+let noteInputDirtyByLesson = {};
 
 /* Trạng thái Tính năng 6: Chuỗi ngày tự học (Study Streak) & Mục tiêu mỗi ngày */
 let studyStreakState = {
@@ -121,9 +131,12 @@ let currentActiveViewId = "view-overview";
 let currentLessonId = "";
 let currentQuizChapterFilter = "all";
 
-/* Biến quản lý Native PDF.js Slide Viewer & Smart Cache */
+/* Biến quản lý Native PDF.js Slide Viewer, Smart Cache & Khóa chống tải trùng lặp */
 let cachedPdfDoc = null;
 let cachedPdfPath = null;
+let pdfLoadingPromise = null;
+let pdfLoadingPath = null;
+let latestRequestedSlidePage = 1;
 let currentSlidePage = 1;
 let totalSlidePages = DEFAULT_TOTAL_SLIDE_PAGES;
 let currentZoomMultiplier = 1.0;
@@ -135,8 +148,47 @@ let usingVirtualDeckFallback = false;
 const quizAppState = {
   questions: [],
   selectedAnswers: {},
-  checkedResults: {}
+  checkedResults: {},
+  countedAttemptChapters: {}
 };
+
+function escapeHtml(str) {
+  return String(str == null ? "" : str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function debounce(fn, delayMs) {
+  let timerId = null;
+  return function () {
+    const ctx = this;
+    const args = arguments;
+    if (timerId !== null) {
+      clearTimeout(timerId);
+    }
+    timerId = setTimeout(function () {
+      timerId = null;
+      fn.apply(ctx, args);
+    }, delayMs);
+  };
+}
+
+function normalizeRelativeAssetPath(rawPath) {
+  const trimmed = String(rawPath || "").trim();
+  if (!trimmed) return DEFAULT_SLIDE_PDF_PATH;
+  if (
+    trimmed.indexOf("./") === 0 ||
+    trimmed.indexOf("../") === 0 ||
+    trimmed.indexOf("/") === 0 ||
+    /^https?:\/\//i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  return "./" + trimmed;
+}
 
 function getLessonKeys() {
   return Object.keys(LESSONS_DATA || {});
@@ -182,7 +234,7 @@ function hydrateCompletedLessonsFromProgress(progressMap) {
   sanitizeCompletedLessonsSet();
 }
 
-function switchDashboardView(targetViewId) {
+function switchDashboardView(targetViewId, options) {
   currentActiveViewId = targetViewId;
   document.querySelectorAll(".dashboard-view-section").forEach(function (sec) {
     sec.classList.toggle("is-active-view", sec.id === targetViewId);
@@ -196,8 +248,11 @@ function switchDashboardView(targetViewId) {
   const mainCanvas = document.getElementById("edtech-main-canvas");
   if (mainCanvas) mainCanvas.scrollTop = 0;
 
-  if (targetViewId === "view-materials") {
-    queueRenderSlidePage(currentSlidePage);
+  if (targetViewId === "view-materials" && !(options && options.skipSlideRender)) {
+    const pdfPanel = document.getElementById("tab-panel-pdf");
+    if (pdfPanel && pdfPanel.classList.contains("active")) {
+      queueRenderSlidePage(currentSlidePage);
+    }
   }
 }
 
@@ -609,10 +664,20 @@ function queueRenderSlidePage(pageNum, shouldSaveReading) {
   }
 }
 
-async function loadOrJumpSlidePdf(lessonObj) {
+function isPdfSlidePanelVisible() {
+  const pdfPanel = document.getElementById("tab-panel-pdf");
+  return (
+    (currentActiveViewId === "view-materials" && Boolean(pdfPanel && pdfPanel.classList.contains("active"))) ||
+    Boolean(document.fullscreenElement)
+  );
+}
+
+async function loadOrJumpSlidePdf(lessonObj, overridePage) {
   if (!lessonObj) return;
-  const pdfPath = lessonObj.slidePdfPath || DEFAULT_SLIDE_PDF_PATH;
-  const startPage = Number(lessonObj.slideStartPage) || 1;
+  const pdfPath = normalizeRelativeAssetPath(lessonObj.slidePdfPath || DEFAULT_SLIDE_PDF_PATH);
+  const startPage = Math.max(1, Number(lessonObj.slideStartPage) || 1);
+  const desiredPage = Math.max(1, Number(overridePage) || startPage);
+  latestRequestedSlidePage = desiredPage;
 
   const pathLabelEl = document.getElementById("pdf-filename-label");
   const cacheBadgeEl = document.getElementById("pdf-cache-status-badge");
@@ -624,38 +689,51 @@ async function loadOrJumpSlidePdf(lessonObj) {
     if (cacheBadgeEl) {
       cacheBadgeEl.textContent = "⚡ Chuyển trang tức thì";
     }
-    queueRenderSlidePage(startPage);
+    currentSlidePage = Math.min(totalSlidePages, desiredPage);
+    syncSlideToolbarUI();
+    if (isPdfSlidePanelVisible()) {
+      queueRenderSlidePage(currentSlidePage);
+    }
     return;
   }
 
   if (usingVirtualDeckFallback && cachedPdfPath === pdfPath) {
-    queueRenderSlidePage(startPage);
+    currentSlidePage = Math.min(totalSlidePages, desiredPage);
+    syncSlideToolbarUI();
+    if (isPdfSlidePanelVisible()) {
+      queueRenderSlidePage(currentSlidePage);
+    }
     return;
   }
 
   const loadingEl = document.getElementById("pdf-loading-indicator");
   if (loadingEl) loadingEl.classList.add("is-loading");
 
+  if (!pdfLoadingPromise || pdfLoadingPath !== pdfPath) {
+    pdfLoadingPath = pdfPath;
+    pdfLoadingPromise = (async function () {
+      if (!window.pdfjsLib) throw new Error("PDF.js chưa sẵn sàng");
+      const loadingTask = window.pdfjsLib.getDocument({
+        url: pdfPath,
+        disableAutoFetch: true,
+        disableStream: false
+      });
+      const pdfDoc = await loadingTask.promise;
+      cachedPdfDoc = pdfDoc;
+      cachedPdfPath = pdfPath;
+      usingVirtualDeckFallback = false;
+      totalSlidePages = pdfDoc.numPages || DEFAULT_TOTAL_SLIDE_PAGES;
+      return pdfDoc;
+    })();
+  }
+
   try {
-    if (!window.pdfjsLib) throw new Error("PDF.js chưa sẵn sàng");
-    const loadingTask = window.pdfjsLib.getDocument({
-      url: pdfPath,
-      disableAutoFetch: true,
-      disableStream: false
-    });
-    const pdfDoc = await loadingTask.promise;
-
-    cachedPdfDoc = pdfDoc;
-    cachedPdfPath = pdfPath;
-    usingVirtualDeckFallback = false;
-    totalSlidePages = pdfDoc.numPages || DEFAULT_TOTAL_SLIDE_PAGES;
-
+    await pdfLoadingPromise;
     if (cacheBadgeEl) {
       cacheBadgeEl.textContent = "✓ Đã tải " + totalSlidePages + " trang slide";
     }
-    if (loadingEl) loadingEl.classList.remove("is-loading");
-    queueRenderSlidePage(startPage);
   } catch (err) {
+    console.error("[PDF Viewer Error] Không thể tải file slide PDF:", err);
     cachedPdfDoc = null;
     cachedPdfPath = pdfPath;
     usingVirtualDeckFallback = true;
@@ -664,12 +742,23 @@ async function loadOrJumpSlidePdf(lessonObj) {
     if (cacheBadgeEl) {
       cacheBadgeEl.textContent = "Chế độ xem tóm tắt trực quan";
     }
+  } finally {
+    if (pdfLoadingPath === pdfPath) {
+      pdfLoadingPromise = null;
+      pdfLoadingPath = null;
+    }
     if (loadingEl) loadingEl.classList.remove("is-loading");
-    queueRenderSlidePage(startPage);
+  }
+
+  currentSlidePage = Math.max(1, Math.min(totalSlidePages, latestRequestedSlidePage));
+  syncSlideToolbarUI();
+  if (isPdfSlidePanelVisible()) {
+    queueRenderSlidePage(currentSlidePage);
   }
 }
 
-function selectLesson(lessonId) {
+function selectLesson(lessonId, options) {
+  const opts = options || {};
   const lessonKeys = getLessonKeys();
   if (!LESSONS_DATA[lessonId] && lessonKeys.length > 0) {
     lessonId = lessonKeys[0];
@@ -680,25 +769,30 @@ function selectLesson(lessonId) {
 
   const badgeEl = document.getElementById("active-lesson-chapter-badge");
   const pagesEl = document.getElementById("active-lesson-pages-meta");
+  const startPg = Math.max(1, Number(lesson.slideStartPage) || 1);
+  const targetPage = opts.preserveSlidePage
+    ? Math.max(1, currentSlidePage || startPg)
+    : Math.max(1, Number(opts.targetSlidePage) || startPg);
 
   if (badgeEl) badgeEl.textContent = lesson.badge || "Chuyên đề Triết học";
   if (pagesEl) {
-    const startPg = lesson.slideStartPage || 1;
     pagesEl.textContent = lesson.pages || ("Slide trang " + startPg + " / " + totalSlidePages);
   }
 
   syncHorizontalLessonToolbar(lessonId);
   renderSummaryReader(lessonId);
-  loadOrJumpSlidePdf(lesson);
-  loadPersonalNoteForLesson(lessonId);
+  loadOrJumpSlidePdf(lesson, targetPage);
+  if (!opts.preserveSlidePage) {
+    loadPersonalNoteForLesson(lessonId);
+  }
   renderOverviewPathwayCards();
   renderRoadmapChapters();
   updateProgressCounters();
 
-  if (!isInitialLessonBootstrap && activeStudentUser) {
+  if (!opts.skipSaveReading && !isInitialLessonBootstrap && activeStudentUser) {
     const pdfPanel = document.getElementById("tab-panel-pdf");
     const isPdfActive = Boolean(pdfPanel && pdfPanel.classList.contains("active"));
-    scheduleSaveLastReadingState(lessonId, Number(lesson.slideStartPage) || currentSlidePage || 1, isPdfActive);
+    scheduleSaveLastReadingState(lessonId, targetPage, isPdfActive);
   }
 }
 
@@ -713,7 +807,7 @@ async function handleToggleCompleteLesson() {
     completedLessons.add(currentLessonId);
   }
 
-  selectLesson(currentLessonId);
+  selectLesson(currentLessonId, { preserveSlidePage: true, skipSaveReading: true });
 
   const targetChapterId = resolveLessonChapterId(currentLessonId, lesson);
   const lessonKeys = getLessonKeys();
@@ -732,7 +826,16 @@ async function handleToggleCompleteLesson() {
   );
 
   if (savedOk) {
-    studentProgressMap = await fetchStudentProgress(activeStudentUser.uid);
+    studentProgressMap[targetChapterId] = Object.assign(
+      {},
+      studentProgressMap[targetChapterId] || {},
+      {
+        uid: activeStudentUser.uid,
+        chapterId: targetChapterId,
+        chapterTitle: chapTitle,
+        completedLessons: chapterCompletedList
+      }
+    );
     renderLearningJourneyView();
     const isNowDone = completedLessons.has(currentLessonId);
     if (isNowDone) {
@@ -747,7 +850,9 @@ async function handleToggleCompleteLesson() {
   }
 }
 
-function activateMaterialTab(targetPanelId) {
+function activateMaterialTab(targetPanelId, options) {
+  const skipSave = Boolean(options && options.skipSaveReading);
+
   document.querySelectorAll(".tab-trigger-btn").forEach(function (btn) {
     const isMatch = btn.getAttribute("data-tab-target") === targetPanelId;
     btn.classList.toggle("active", isMatch);
@@ -759,9 +864,13 @@ function activateMaterialTab(targetPanelId) {
   });
 
   if (targetPanelId === "tab-panel-pdf") {
-    setTimeout(function () {
-      queueRenderSlidePage(currentSlidePage, true);
-    }, 30);
+    requestAnimationFrame(function () {
+      queueRenderSlidePage(currentSlidePage, !skipSave);
+    });
+  } else if (targetPanelId === "tab-panel-summary") {
+    if (!skipSave && !isInitialLessonBootstrap && activeStudentUser && currentLessonId) {
+      scheduleSaveLastReadingState(currentLessonId, currentSlidePage, false);
+    }
   }
 }
 
@@ -804,20 +913,53 @@ function renderLearningJourneyView() {
 
   const cardsHtml = CURRICULUM_CHAPTERS.map(function (chap) {
     const docData = studentProgressMap[chap.chapterId] || null;
-    const hasScore = docData && typeof docData.lastScore === "number";
+    const hasMcqScore = Boolean(docData && typeof docData.lastScore === "number");
+    const hasEssayScore = Boolean(docData && typeof docData.lastEssayScore === "number");
 
-    if (hasScore) {
-      const best = Number(docData.highestScore || docData.lastScore || 0);
-      const last = Number(docData.lastScore || 0);
-      const att = Number(docData.attempts || 1);
-      const acc = Number(docData.accuracyPercent || 0);
-      const corr = Number(docData.correctCount || 0);
-      const tot = Number(docData.totalQuestions || 1);
+    if (hasMcqScore || hasEssayScore) {
+      const bestMcq = hasMcqScore ? Number(docData.highestScore || docData.lastScore || 0) : 0;
+      const lastMcq = hasMcqScore ? Number(docData.lastScore || 0) : 0;
+      const mcqAttempts = hasMcqScore ? Math.max(1, Number(docData.attempts || 1)) : 0;
+      const acc = hasMcqScore ? Number(docData.accuracyPercent || 0) : 0;
+      const corr = hasMcqScore ? Number(docData.correctCount || 0) : 0;
+      const tot = hasMcqScore ? Number(docData.totalQuestions || 1) : 1;
 
-      scoreSum += best;
+      const lastEssay = hasEssayScore ? Number(docData.lastEssayScore || 0) : 0;
+      const bestEssay = hasEssayScore ? Number(docData.highestEssayScore || docData.lastEssayScore || 0) : 0;
+      const essayAtt = hasEssayScore ? Math.max(1, Number(docData.essayAttempts || 1)) : 0;
+
+      const representativeBest = hasMcqScore ? bestMcq : bestEssay;
+      const combinedAttempts = mcqAttempts + essayAtt;
+      const progressPct = hasMcqScore ? Math.min(100, acc) : Math.min(100, Math.round(bestEssay * 10));
+
+      scoreSum += representativeBest;
       scoredChapters += 1;
-      totalAttempts += att;
-      if (docData.isPassed || acc >= 50) passedChapters += 1;
+      totalAttempts += combinedAttempts;
+      if ((docData && docData.isPassed) || acc >= 50 || (!hasMcqScore && bestEssay >= 5)) {
+        passedChapters += 1;
+      }
+
+      const essayMetricHtml = hasEssayScore
+        ? (
+            '<div class="journey-metric-item">' +
+              '<span class="metric-label">Điểm Tự luận AI</span>' +
+              '<strong class="metric-val">' + lastEssay.toFixed(1) + " / 10 (Kỷ lục: " + bestEssay.toFixed(1) + ')</strong>' +
+            '</div>'
+          )
+        : "";
+
+      const mcqMetricsHtml = hasMcqScore
+        ? (
+            '<div class="journey-metric-item">' +
+              '<span class="metric-label">Điểm kỷ lục TN</span>' +
+              '<strong class="metric-val highlight-score">' + bestMcq.toFixed(1) + ' / 10</strong>' +
+            '</div>' +
+            '<div class="journey-metric-item">' +
+              '<span class="metric-label">Điểm gần nhất TN</span>' +
+              '<strong class="metric-val">' + lastMcq.toFixed(1) + ' / 10 (' + corr + "/" + tot + ' câu)</strong>' +
+            '</div>'
+          )
+        : "";
 
       return (
         '<article class="journey-chapter-card is-completed">' +
@@ -827,21 +969,15 @@ function renderLearningJourneyView() {
           '</div>' +
           '<h3 class="journey-chapter-title">' + chap.title + '</h3>' +
           '<div class="journey-metrics-row">' +
-            '<div class="journey-metric-item">' +
-              '<span class="metric-label">Điểm kỷ lục</span>' +
-              '<strong class="metric-val highlight-score">' + best.toFixed(1) + ' / 10</strong>' +
-            '</div>' +
-            '<div class="journey-metric-item">' +
-              '<span class="metric-label">Điểm gần nhất</span>' +
-              '<strong class="metric-val">' + last.toFixed(1) + ' / 10 (' + corr + "/" + tot + ' câu)</strong>' +
-            '</div>' +
+            mcqMetricsHtml +
+            essayMetricHtml +
             '<div class="journey-metric-item">' +
               '<span class="metric-label">Số lượt làm bài</span>' +
-              '<strong class="metric-val">' + att + ' lần</strong>' +
+              '<strong class="metric-val">' + combinedAttempts + ' lần</strong>' +
             '</div>' +
           '</div>' +
           '<div class="progress-track">' +
-            '<div class="progress-fill" style="width: ' + Math.min(100, acc) + '%;"></div>' +
+            '<div class="progress-fill" style="width: ' + progressPct + '%;"></div>' +
           '</div>' +
           '<div class="journey-doc-path">✓ Đã đồng bộ tiến độ lên đám mây</div>' +
         '</article>'
@@ -1077,6 +1213,68 @@ function applyQuizChapterFilter(chapFilter) {
   renderQuizView();
 }
 
+function getQuizSessionStorageKey(uid) {
+  return "triet_hoc_quiz_session_" + (uid || "guest");
+}
+
+function loadQuizSessionForUser(uid) {
+  quizAppState.selectedAnswers = {};
+  quizAppState.checkedResults = {};
+  quizAppState.countedAttemptChapters = {};
+  if (!uid) return;
+
+  try {
+    const raw = localStorage.getItem(getQuizSessionStorageKey(uid));
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object") {
+      if (parsed.selectedAnswers && typeof parsed.selectedAnswers === "object") {
+        quizAppState.selectedAnswers = parsed.selectedAnswers;
+      }
+      if (parsed.checkedResults && typeof parsed.checkedResults === "object") {
+        quizAppState.checkedResults = parsed.checkedResults;
+      }
+      if (parsed.countedAttemptChapters && typeof parsed.countedAttemptChapters === "object") {
+        quizAppState.countedAttemptChapters = parsed.countedAttemptChapters;
+      }
+    }
+  } catch (err) {
+    console.error("[Quiz Session] Không thể đọc phiên luyện tập từ localStorage:", err);
+  }
+}
+
+function persistQuizSessionForUser() {
+  if (!activeStudentUser || !activeStudentUser.uid) return;
+  try {
+    localStorage.setItem(
+      getQuizSessionStorageKey(activeStudentUser.uid),
+      JSON.stringify({
+        selectedAnswers: quizAppState.selectedAnswers,
+        checkedResults: quizAppState.checkedResults,
+        countedAttemptChapters: quizAppState.countedAttemptChapters
+      })
+    );
+  } catch (err) {
+    console.error("[Quiz Session] Không thể lưu phiên luyện tập vào localStorage:", err);
+  }
+}
+
+function rerenderSingleQuestionCard(qId) {
+  const idx = quizAppState.questions.findIndex(function (q) { return q.id === qId; });
+  const cardEl = document.getElementById("quiz-card-" + qId);
+  if (idx === -1 || !cardEl) {
+    renderQuizView();
+    return;
+  }
+  const wrapper = document.createElement("div");
+  wrapper.innerHTML = buildQuestionCardMarkup(quizAppState.questions[idx], idx);
+  const replacementCard = wrapper.firstElementChild;
+  if (replacementCard) {
+    cardEl.replaceWith(replacementCard);
+  }
+  updateQuizScoreboard();
+}
+
 async function handleCheckAnswer(questionId) {
   const chosenOption = quizAppState.selectedAnswers[questionId];
   if (!chosenOption) {
@@ -1088,7 +1286,9 @@ async function handleCheckAnswer(questionId) {
     return;
   }
 
-  const questionObj = quizAppState.questions.find(function (q) { return q.id === questionId; });
+  const questionObj =
+    ALL_QUIZ_QUESTIONS.find(function (q) { return q.id === questionId; }) ||
+    quizAppState.questions.find(function (q) { return q.id === questionId; });
   if (!questionObj) return;
 
   const isAnswerCorrect = (chosenOption === questionObj.correctAnswer);
@@ -1096,6 +1296,11 @@ async function handleCheckAnswer(questionId) {
     isCorrect: isAnswerCorrect,
     chosen: chosenOption
   };
+
+  const targetChapterId = extractChapterIdAutomatically(questionObj);
+  const shouldIncrementAttempt = !Boolean(quizAppState.countedAttemptChapters[targetChapterId]);
+  quizAppState.countedAttemptChapters[targetChapterId] = true;
+  persistQuizSessionForUser();
 
   // Tính năng 3: Tự động ghi nhận lỗi sai hoặc gỡ bỏ khi trả lời đúng 100%
   if (!isAnswerCorrect) {
@@ -1108,12 +1313,11 @@ async function handleCheckAnswer(questionId) {
   if (currentQuizChapterFilter === "mistakes" && isAnswerCorrect) {
     applyQuizChapterFilter("mistakes");
   } else {
-    renderQuizView();
+    rerenderSingleQuestionCard(questionId);
   }
 
   if (!activeStudentUser) return;
 
-  const targetChapterId = extractChapterIdAutomatically(questionObj);
   const chapterQuestions = ALL_QUIZ_QUESTIONS.filter(function (q) {
     return extractChapterIdAutomatically(q) === targetChapterId;
   });
@@ -1122,13 +1326,20 @@ async function handleCheckAnswer(questionId) {
     return quizAppState.checkedResults[q.id] && quizAppState.checkedResults[q.id].isCorrect;
   }).length;
 
-  await saveQuizProgressToFirestore(activeStudentUser.uid, targetChapterId, {
+  const savedProgress = await saveQuizProgressToFirestore(activeStudentUser.uid, targetChapterId, {
     correctCount: correctInChapter,
     totalQuestions: totalInChapter,
-    chapterTitle: questionObj.chapterTitle || questionObj.chapter || targetChapterId
+    chapterTitle: questionObj.chapterTitle || questionObj.chapter || targetChapterId,
+    incrementAttempt: shouldIncrementAttempt
   });
 
-  studentProgressMap = await fetchStudentProgress(activeStudentUser.uid);
+  if (savedProgress) {
+    studentProgressMap[targetChapterId] = Object.assign(
+      {},
+      studentProgressMap[targetChapterId] || {},
+      savedProgress
+    );
+  }
   renderLearningJourneyView();
   await recordStudyActivityForStreak("quiz", 1);
 }
@@ -1173,19 +1384,75 @@ async function evaluateEssayWithGeminiAI() {
           contents: [{ parts: [{ text: systemInstruction + "\n\nBài làm của sinh viên:\n" + studentText }] }]
         })
       });
+
+      if (!resp.ok) {
+        const errPayload = await resp.json().catch(function () { return null; });
+        const apiErrMsg = (errPayload && errPayload.error && errPayload.error.message)
+          ? errPayload.error.message
+          : ("Mã phản hồi HTTP " + resp.status);
+        const isInvalidKey =
+          resp.status === 400 ||
+          resp.status === 401 ||
+          resp.status === 403 ||
+          /api[\s_-]*key/i.test(apiErrMsg);
+
+        console.error("[Gemini API Error] Phản hồi lỗi từ Gemini:", resp.status, apiErrMsg);
+        resultBoxEl.className = "essay-ai-result-box is-visible";
+        resultBoxEl.innerHTML =
+          '<div style="color:var(--color-danger);line-height:1.6;">' +
+            '<strong>⚠ ' + (isInvalidKey ? "Gemini API Key không hợp lệ hoặc bị từ chối:" : "Lỗi gọi Gemini API:") + '</strong> ' +
+            escapeHtml(apiErrMsg) +
+            '<div style="margin-top:6px;font-size:0.84rem;color:var(--text-secondary);">' +
+              '💡 Vui lòng kiểm tra lại Gemini API Key, hoặc <strong>xóa trống ô API Key</strong> để hệ thống chấm bằng Rubric học thuật tích hợp.' +
+            '</div>' +
+          '</div>';
+        showFriendlyBanner("Gemini API Key không hợp lệ hoặc bị từ chối. Vui lòng kiểm tra lại.", "warning");
+        if (submitBtnEl) {
+          submitBtnEl.disabled = false;
+          submitBtnEl.textContent = "✨ Chấm điểm Tự luận bằng Gemini AI";
+        }
+        return;
+      }
+
       const data = await resp.json();
       const rawReply = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts && data.candidates[0].content.parts[0])
-        ? data.candidates[0].content.parts[0].text
+        ? String(data.candidates[0].content.parts[0].text || "")
         : "";
-      const scoreMatch = rawReply.match(/([0-9]+(\.[0-9]+)?)/);
-      if (scoreMatch) {
-        finalScore10 = Math.min(10, Math.max(4, parseFloat(scoreMatch[1])));
+      const explicitSlashMatch = rawReply.match(/([0-9]+(?:[.,][0-9]+)?)\s*\/\s*10\b/);
+      const fallbackNumMatch = rawReply.match(/([0-9]+(?:\.[0-9]+)?)/);
+      const parsedStr = explicitSlashMatch
+        ? explicitSlashMatch[1].replace(",", ".")
+        : (fallbackNumMatch ? fallbackNumMatch[1] : "");
+      if (parsedStr) {
+        finalScore10 = Math.round(Math.min(10, Math.max(0, parseFloat(parsedStr))) * 10) / 10;
       }
       if (rawReply) {
-        feedbackHtml = "<div><strong>Nhận xét từ Gemini AI:</strong><p style='margin-top:6px;white-space:pre-wrap;'>" + rawReply + "</p></div>";
+        feedbackHtml =
+          '<div style="display:flex;flex-direction:column;gap:0.45rem;">' +
+            '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Tự luận AI: ' +
+              finalScore10.toFixed(1) + ' / 10 (' + escapeHtml(promptObj.chapterTitle || "") + ')' +
+            '</div>' +
+            '<div><strong>Nhận xét từ Gemini AI:</strong><p style="margin-top:6px;white-space:pre-wrap;">' +
+              escapeHtml(rawReply) +
+            '</p></div>' +
+          '</div>';
       }
     } catch (err) {
-      console.warn("Gemini API fallback:", err);
+      console.error("[Gemini API Error] Không thể kết nối tới máy chủ Gemini:", err);
+      resultBoxEl.className = "essay-ai-result-box is-visible";
+      resultBoxEl.innerHTML =
+        '<div style="color:var(--color-danger);line-height:1.6;">' +
+          '<strong>⚠ Không thể kết nối tới Gemini API:</strong> ' +
+          escapeHtml(err && err.message ? err.message : "Lỗi mạng hoặc bị chặn kết nối.") +
+          '<div style="margin-top:6px;font-size:0.84rem;color:var(--text-secondary);">' +
+            '💡 Bạn có thể kiểm tra kết nối/API Key hoặc <strong>xóa trống ô API Key</strong> để chấm bằng Rubric học thuật tích hợp.' +
+          '</div>' +
+        '</div>';
+      if (submitBtnEl) {
+        submitBtnEl.disabled = false;
+        submitBtnEl.textContent = "✨ Chấm điểm Tự luận bằng Gemini AI";
+      }
+      return;
     }
   }
 
@@ -1201,12 +1468,12 @@ async function evaluateEssayWithGeminiAI() {
 
     feedbackHtml =
       '<div style="display:flex;flex-direction:column;gap:0.45rem;">' +
-        '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Tự luận AI: ' + finalScore10.toFixed(1) + ' / 10 (' + promptObj.chapterTitle + ')</div>' +
+        '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Tự luận AI: ' + finalScore10.toFixed(1) + ' / 10 (' + escapeHtml(promptObj.chapterTitle || "") + ')</div>' +
         '<div><strong>• Thuật ngữ triết học đã vận dụng (' + matchedKeywords.length + "/" + keywords.length + '):</strong> ' +
-          (matchedKeywords.length > 0 ? matchedKeywords.join(", ") : "Cần bổ sung thêm các thuật ngữ chuẩn trong giáo trình") +
+          (matchedKeywords.length > 0 ? escapeHtml(matchedKeywords.join(", ")) : "Cần bổ sung thêm các thuật ngữ chuẩn trong giáo trình") +
         '</div>' +
         '<div><strong>• Gợi ý hoàn thiện phương pháp luận:</strong> Đảm bảo phân tích đủ 3 phần: Định nghĩa khái niệm cốt lõi, Mối quan hệ biện chứng, và Ý nghĩa phương pháp luận liên hệ thực tiễn sinh viên.</div>' +
-        '<div style="color:var(--color-success);font-weight:700;">✓ Đã đồng bộ tiến độ lên đám mây — Điểm tự luận được lưu vào tài khoản của bạn.</div>' +
+        '<div style="color:var(--color-success);font-weight:700;">✓ Đã đồng bộ tiến độ lên đám mây — Điểm tự luận được lưu riêng trên tài khoản của bạn.</div>' +
       '</div>';
   }
 
@@ -1219,12 +1486,17 @@ async function evaluateEssayWithGeminiAI() {
   }
 
   if (activeStudentUser) {
-    await saveQuizProgressToFirestore(activeStudentUser.uid, promptObj.chapterId, {
-      correctCount: Math.round(finalScore10),
-      totalQuestions: 10,
+    const savedEssay = await saveEssayProgressToFirestore(activeStudentUser.uid, promptObj.chapterId, {
+      score10: finalScore10,
       chapterTitle: promptObj.chapterTitle
     });
-    studentProgressMap = await fetchStudentProgress(activeStudentUser.uid);
+    if (savedEssay) {
+      studentProgressMap[promptObj.chapterId] = Object.assign(
+        {},
+        studentProgressMap[promptObj.chapterId] || {},
+        savedEssay
+      );
+    }
     renderLearningJourneyView();
     await recordStudyActivityForStreak("essay", 1);
   }
@@ -1232,7 +1504,7 @@ async function evaluateEssayWithGeminiAI() {
 
 async function loadDynamicCourseData(jsonPath) {
   try {
-    const response = await fetch(jsonPath, { cache: "no-store" });
+    const response = await fetch(jsonPath, { cache: "no-cache" });
     if (!response.ok) throw new Error("HTTP " + response.status);
     const parsedData = await response.json();
 
@@ -1257,13 +1529,15 @@ async function loadDynamicCourseData(jsonPath) {
     if (parsedData && Array.isArray(parsedData.flashcards)) {
       ALL_FLASHCARDS = parsedData.flashcards;
     }
+
+    buildGlobalSearchIndex();
   } catch (err) {
     console.error("[Data Load Error] Không thể tải data.json:", err);
     showFriendlyBanner("Không thể tải dữ liệu bài học từ data.json. Vui lòng thử tải lại trang.", "warning");
   }
 
   sanitizeCompletedLessonsSet();
-  if (currentLessonId) {
+  if (!isInitialLessonBootstrap && currentLessonId) {
     selectLesson(currentLessonId);
   }
   updateQuizFilterButtonsCount();
@@ -1329,7 +1603,7 @@ async function loadFlashcardStateForUser(uid) {
       }
     }
   } catch (err) {
-    console.warn("[Flashcards] Tải trạng thái từ đám mây:", err);
+    console.error("[Flashcards] Lỗi tải trạng thái từ đám mây:", err);
   }
 }
 
@@ -1355,7 +1629,7 @@ async function persistFlashcardStateForUser() {
       );
     }
   } catch (err) {
-    console.warn("[Flashcards] Không thể đồng bộ trạng thái thẻ lên Firestore:", err);
+    console.error("[Flashcards] Không thể đồng bộ trạng thái thẻ lên Firestore:", err);
   }
 }
 
@@ -1605,53 +1879,155 @@ function startMockExamSession() {
   }, 1000);
 }
 
-async function saveMockExamHistoryToFirestore(examRecord) {
-  if (!activeStudentUser || !db) return;
+function getMockExamHistoryStorageKey(uid) {
+  return "triet_hoc_mock_exams_" + (uid || "guest");
+}
+
+function readLocalMockExamHistory(uid) {
+  if (!uid) return [];
   try {
-    const colRef = collection(db, "users", activeStudentUser.uid, "mock_exams");
-    await addDoc(colRef, Object.assign({}, examRecord, {
-      uid: activeStudentUser.uid,
-      createdAt: serverTimestamp(),
-      createdAtClientISO: new Date().toISOString()
-    }));
+    const raw = localStorage.getItem(getMockExamHistoryStorageKey(uid));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeLocalMockExamHistory(uid, records) {
+  if (!uid || !Array.isArray(records)) return;
+  try {
+    localStorage.setItem(getMockExamHistoryStorageKey(uid), JSON.stringify(records.slice(0, 10)));
+  } catch (e) {}
+}
+
+function renderMockExamHistoryListUI(records) {
+  const listEl = document.getElementById("mock-exam-history-list");
+  if (!listEl) return;
+
+  if (!Array.isArray(records) || records.length === 0) {
+    listEl.textContent = "Chưa có bài thi thử nào được lưu.";
+    return;
+  }
+
+  listEl.innerHTML = records.slice(0, 5).map(function (d) {
+    const totalQ = Math.max(1, Number(d.totalQuestions) || 1);
+    const correctQ = Math.max(0, Number(d.correctCount) || 0);
+    const scoreVal = Number(d.score10 || 0).toFixed(1);
+    const dt = d.createdAtClientISO ? new Date(d.createdAtClientISO).toLocaleString("vi-VN") : "";
+    return (
+      '<div class="mock-history-item">' +
+        '<div><strong>Đề ' + totalQ + ' câu</strong>' + (dt ? (" • " + escapeHtml(dt)) : "") + '</div>' +
+        '<div><strong style="color:var(--color-accent);">' + scoreVal + ' / 10</strong> (' +
+          correctQ + "/" + totalQ + " đúng" +
+          (d.durationText ? (" • " + escapeHtml(d.durationText)) : "") +
+        ')</div>' +
+      '</div>'
+    );
+  }).join("");
+}
+
+async function saveMockExamHistoryToFirestore(examRecord) {
+  if (!activeStudentUser) return;
+  const uid = activeStudentUser.uid;
+  const nowIso = new Date().toISOString();
+  const examId = "exam_" + Date.now();
+  const localEntry = Object.assign({}, examRecord, {
+    uid: uid,
+    examId: examId,
+    createdAtClientISO: nowIso
+  });
+
+  const existingLocal = readLocalMockExamHistory(uid);
+  const updatedLocal = [localEntry].concat(existingLocal).slice(0, 10);
+  writeLocalMockExamHistory(uid, updatedLocal);
+  renderMockExamHistoryListUI(updatedLocal);
+
+  if (!db) return;
+  try {
+    const examDocRef = doc(db, "users", uid, "mock_exams", examId);
+    await setDoc(
+      examDocRef,
+      Object.assign({}, localEntry, {
+        createdAt: serverTimestamp()
+      })
+    );
   } catch (err) {
-    console.warn("[Mock Exam] Không thể lưu lịch sử thi thử lên Firestore:", err);
+    console.error("[Mock Exam] Không thể lưu lịch sử thi thử lên Firestore (đã lưu dự phòng localStorage):", err);
   }
 }
 
 async function loadMockExamHistoryFromFirestore() {
   const listEl = document.getElementById("mock-exam-history-list");
-  if (!listEl || !activeStudentUser || !db) return;
+  if (!listEl || !activeStudentUser) return;
+
+  const uid = activeStudentUser.uid;
+  const localRecords = readLocalMockExamHistory(uid);
+  if (localRecords.length > 0) {
+    renderMockExamHistoryListUI(localRecords);
+  }
+
+  if (!db) {
+    renderMockExamHistoryListUI(localRecords);
+    return;
+  }
 
   try {
-    const colRef = collection(db, "users", activeStudentUser.uid, "mock_exams");
+    const colRef = collection(db, "users", uid, "mock_exams");
     const q = query(colRef, orderBy("createdAtClientISO", "desc"), limit(5));
     const snap = await getDocs(q);
 
-    if (snap.empty) {
-      listEl.textContent = "Chưa có bài thi thử nào được lưu.";
-      return;
-    }
+    const mergedByKey = {};
+    localRecords.forEach(function (item) {
+      if (!item) return;
+      const k = item.examId || item.createdAtClientISO;
+      if (k) mergedByKey[k] = item;
+    });
 
-    const rows = [];
     snap.forEach(function (docSnap) {
       const d = docSnap.data();
-      const dt = d.createdAtClientISO ? new Date(d.createdAtClientISO).toLocaleString("vi-VN") : "";
-      rows.push(
-        '<div class="mock-history-item">' +
-          '<div><strong>Đề ' + d.totalQuestions + ' câu</strong> • ' + dt + '</div>' +
-          '<div><strong style="color:var(--color-accent);">' + Number(d.score10 || 0).toFixed(1) + ' / 10</strong> (' + d.correctCount + '/' + d.totalQuestions + ' đúng • ' + (d.durationText || "") + ')</div>' +
-        '</div>'
-      );
+      if (!d) return;
+      const k = d.examId || docSnap.id || d.createdAtClientISO;
+      if (k) {
+        mergedByKey[k] = Object.assign({ examId: docSnap.id }, d);
+      }
     });
-    listEl.innerHTML = rows.join("");
+
+    const mergedList = Object.keys(mergedByKey)
+      .map(function (k) { return mergedByKey[k]; })
+      .sort(function (a, b) {
+        return String(b.createdAtClientISO || "").localeCompare(String(a.createdAtClientISO || ""));
+      })
+      .slice(0, 10);
+
+    writeLocalMockExamHistory(uid, mergedList);
+    renderMockExamHistoryListUI(mergedList);
   } catch (err) {
-    console.warn("[Mock Exam] Lỗi đọc lịch sử thi thử:", err);
+    console.error("[Mock Exam] Lỗi đọc lịch sử thi thử từ Firestore (sử dụng localStorage):", err);
+    renderMockExamHistoryListUI(localRecords);
   }
 }
 
 async function submitAndGradeMockExam(isAutoTimeout) {
   if (!mockExamIsRunning) return;
+
+  if (!isAutoTimeout) {
+    const answeredCount = mockExamQuestions.filter(function (q) {
+      return Boolean(mockExamAnswers[q.id]);
+    }).length;
+    const unansweredCount = mockExamQuestions.length - answeredCount;
+    if (unansweredCount > 0) {
+      const confirmed = window.confirm(
+        "Bạn còn " + unansweredCount + " / " + mockExamQuestions.length +
+        " câu hỏi chưa chọn đáp án.\nBạn có chắc chắn muốn nộp bài và chấm điểm ngay bây giờ không?"
+      );
+      if (!confirmed) {
+        return;
+      }
+    }
+  }
+
   stopMockExamTimer();
   mockExamIsRunning = false;
 
@@ -1803,7 +2179,7 @@ async function loadMistakeQuestionIdsForUser(uid) {
       }
     }
   } catch (err) {
-    console.warn("[Mistake Review] Không thể tải danh sách câu sai từ Firestore:", err);
+    console.error("[Mistake Review] Không thể tải danh sách câu sai từ Firestore:", err);
   }
 
   updateQuizFilterButtonsCount();
@@ -1832,7 +2208,7 @@ async function persistMistakeQuestionIds() {
       );
     }
   } catch (err) {
-    console.warn("[Mistake Review] Không thể đồng bộ danh sách câu sai lên Firestore:", err);
+    console.error("[Mistake Review] Không thể đồng bộ danh sách câu sai lên Firestore:", err);
   }
 }
 
@@ -1880,12 +2256,14 @@ function renderResumeReadingBanner() {
 
   const badge = lastReadingState.chapterBadge || "Chuyên đề";
   const title = lastReadingState.lessonTitle || lastReadingState.lessonId;
-  const page = Number(lastReadingState.pdfPage) || 1;
+  const page = Math.max(1, Number(lastReadingState.pdfPage) || 1);
+  const isPdfTab = Boolean(lastReadingState.isPdfTab);
+  const modeSuffix = isPdfTab ? ("Slide trang " + page) : "Tóm tắt lý thuyết";
 
-  btnEl.textContent = "📖 Tiếp tục đọc " + badge + " — " + title + " (Slide trang " + page + ")";
+  btnEl.textContent = "📖 Tiếp tục đọc " + badge + " — " + title + " (" + modeSuffix + ")";
   if (subEl && lastReadingState.updatedAtClientISO) {
     const dtStr = new Date(lastReadingState.updatedAtClientISO).toLocaleString("vi-VN");
-    subEl.textContent = "Lần xem gần nhất: " + dtStr + " • Bấm để mở đúng trang đang đọc dở.";
+    subEl.textContent = "Lần xem gần nhất: " + dtStr + " • Bấm để mở đúng mục và tab học liệu đang đọc dở.";
   }
   bannerEl.classList.add("is-visible");
 }
@@ -1919,7 +2297,7 @@ async function loadLastReadingStateForUser(uid) {
       }
     }
   } catch (err) {
-    console.warn("[Resume Reading] Không thể tải vị trí đọc gần nhất:", err);
+    console.error("[Resume Reading] Không thể tải vị trí đọc gần nhất:", err);
   }
 
   renderResumeReadingBanner();
@@ -1932,7 +2310,7 @@ function scheduleSaveLastReadingState(lessonId, pdfPage, isPdfTab) {
     lessonId: lessonId,
     lessonTitle: lesson.title || lessonId,
     chapterBadge: lesson.badge || "Chuyên đề",
-    pdfPage: Number(pdfPage) || Number(lesson.slideStartPage) || 1,
+    pdfPage: Math.max(1, Number(pdfPage) || Number(lesson.slideStartPage) || 1),
     isPdfTab: Boolean(isPdfTab),
     updatedAtClientISO: new Date().toISOString()
   };
@@ -1960,23 +2338,24 @@ function scheduleSaveLastReadingState(lessonId, pdfPage, isPdfTab) {
         { merge: true }
       );
     } catch (err) {
-      console.warn("[Resume Reading] Không thể đồng bộ vị trí đọc lên Firestore:", err);
+      console.error("[Resume Reading] Không thể đồng bộ vị trí đọc lên Firestore:", err);
     }
   }, 500);
 }
 
-async function handleResumeReadingClick() {
+function handleResumeReadingClick() {
   if (!lastReadingState || !lastReadingState.lessonId) return;
   const targetLessonId = lastReadingState.lessonId;
-  const targetPage = Number(lastReadingState.pdfPage) || 1;
+  const targetPage = Math.max(1, Number(lastReadingState.pdfPage) || 1);
+  const wasPdfTab = Boolean(lastReadingState.isPdfTab);
+  const targetTabId = wasPdfTab ? "tab-panel-pdf" : "tab-panel-summary";
 
-  switchDashboardView("view-materials");
-  selectLesson(targetLessonId);
-  activateMaterialTab("tab-panel-pdf");
-
-  setTimeout(function () {
-    queueRenderSlidePage(targetPage, false);
-  }, 120);
+  switchDashboardView("view-materials", { skipSlideRender: true });
+  activateMaterialTab(targetTabId, { skipSaveReading: true });
+  selectLesson(targetLessonId, {
+    targetSlidePage: targetPage,
+    skipSaveReading: true
+  });
 }
 
 /* ============================================================================
@@ -2020,6 +2399,10 @@ async function loadPersonalNoteForLesson(lessonId) {
     } catch (e) {}
   }
 
+  noteInputDirtyByLesson[lessonId] = false;
+  if (!Object.prototype.hasOwnProperty.call(lastSavedNotesByLesson, lessonId)) {
+    lastSavedNotesByLesson[lessonId] = localContent;
+  }
   textareaEl.value = localContent;
   setNoteStatusMessage("Đang đồng bộ ghi chú của chuyên đề...", "saving");
 
@@ -2031,33 +2414,58 @@ async function loadPersonalNoteForLesson(lessonId) {
         const data = snap.data();
         const remoteContent = (data && typeof data.content === "string") ? data.content : "";
         notesCacheByLesson[lessonId] = remoteContent;
-        if (currentLessonId === lessonId) {
+        lastSavedNotesByLesson[lessonId] = remoteContent;
+        if (currentLessonId === lessonId && !noteInputDirtyByLesson[lessonId]) {
           textareaEl.value = remoteContent;
         }
         try {
           localStorage.setItem(getNoteStorageKey(uid, lessonId), remoteContent);
         } catch (e) {}
+      } else {
+        lastSavedNotesByLesson[lessonId] = localContent;
       }
     }
     setNoteStatusMessage("✓ Ghi chú đã sẵn sàng (tự động lưu khi bấm Lưu hoặc rời khỏi ô nhập).", "saved");
   } catch (err) {
-    console.warn("[Personal Notes] Không thể tải ghi chú từ Firestore:", err);
+    console.error("[Personal Notes] Không thể tải ghi chú từ Firestore:", err);
     setNoteStatusMessage("Đang sử dụng bản ghi chú đã lưu cục bộ trên trình duyệt.", "");
   }
 }
 
-async function savePersonalNoteForCurrentLesson() {
+async function savePersonalNoteForCurrentLesson(isManualClick) {
   const textareaEl = document.getElementById("lesson-personal-note-input");
   if (!textareaEl || !activeStudentUser || !currentLessonId) return;
 
   const uid = activeStudentUser.uid;
   const lessonId = currentLessonId;
   const lesson = LESSONS_DATA[lessonId] || {};
-  const content = textareaEl.value;
+  const safeContent = String(textareaEl.value || "").slice(0, 20000);
+  if (textareaEl.value !== safeContent) {
+    textareaEl.value = safeContent;
+  }
 
-  notesCacheByLesson[lessonId] = content;
+  const prevSaved = Object.prototype.hasOwnProperty.call(lastSavedNotesByLesson, lessonId)
+    ? lastSavedNotesByLesson[lessonId]
+    : "";
+
+  if (safeContent === prevSaved && !noteInputDirtyByLesson[lessonId]) {
+    if (isManualClick === true) {
+      setNoteStatusMessage("✓ Nội dung ghi chú không thay đổi (đã đồng bộ trước đó).", "saved");
+    }
+    return;
+  }
+
+  if (safeContent === prevSaved) {
+    noteInputDirtyByLesson[lessonId] = false;
+    if (isManualClick === true) {
+      setNoteStatusMessage("✓ Nội dung ghi chú không thay đổi (đã đồng bộ trước đó).", "saved");
+    }
+    return;
+  }
+
+  notesCacheByLesson[lessonId] = safeContent;
   try {
-    localStorage.setItem(getNoteStorageKey(uid, lessonId), content);
+    localStorage.setItem(getNoteStorageKey(uid, lessonId), safeContent);
   } catch (e) {}
 
   setNoteStatusMessage("⏳ Đang lưu ghi chú lên đám mây...", "saving");
@@ -2071,17 +2479,19 @@ async function savePersonalNoteForCurrentLesson() {
           uid: uid,
           lessonId: lessonId,
           lessonTitle: lesson.title || lessonId,
-          content: content,
+          content: safeContent,
           updatedAt: serverTimestamp(),
           updatedAtClientISO: new Date().toISOString()
         },
         { merge: true }
       );
+      lastSavedNotesByLesson[lessonId] = safeContent;
+      noteInputDirtyByLesson[lessonId] = false;
     }
     const timeStr = new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
     setNoteStatusMessage("✓ Đã lưu ghi chú chuyên đề lúc " + timeStr, "saved");
   } catch (err) {
-    console.warn("[Personal Notes] Lỗi lưu ghi chú lên Firestore:", err);
+    console.error("[Personal Notes] Lỗi lưu ghi chú lên Firestore:", err);
     setNoteStatusMessage("✓ Đã lưu tạm trên trình duyệt (sẽ đồng bộ khi có mạng).", "saved");
   }
 }
@@ -2101,6 +2511,59 @@ function normalizeSearchText(str) {
 
 function stripHtmlTags(htmlStr) {
   return String(htmlStr || "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function buildGlobalSearchIndex() {
+  const lessonEntries = getLessonKeys().map(function (key) {
+    const item = LESSONS_DATA[key] || {};
+    const combined = [
+      item.title || "",
+      item.summary || "",
+      item.shortDesc || "",
+      item.badge || "",
+      stripHtmlTags(item.summaryHtml || "")
+    ].join(" ");
+    return {
+      key: key,
+      item: item,
+      lowerText: combined.toLowerCase(),
+      normText: normalizeSearchText(combined)
+    };
+  });
+
+  const questionEntries = (ALL_QUIZ_QUESTIONS || []).map(function (q) {
+    const combined = [
+      q.question || "",
+      q.generalExplanation || "",
+      q.topic || "",
+      q.chapter || ""
+    ].join(" ");
+    return {
+      item: q,
+      lowerText: combined.toLowerCase(),
+      normText: normalizeSearchText(combined)
+    };
+  });
+
+  const flashcardEntries = (ALL_FLASHCARDS || []).map(function (fc) {
+    const combined = [
+      fc.front || "",
+      fc.definition || "",
+      fc.methodology || "",
+      fc.chapter || ""
+    ].join(" ");
+    return {
+      item: fc,
+      lowerText: combined.toLowerCase(),
+      normText: normalizeSearchText(combined)
+    };
+  });
+
+  SEARCH_INDEX = {
+    lessons: lessonEntries,
+    questions: questionEntries,
+    flashcards: flashcardEntries
+  };
 }
 
 function closeGlobalSearchDropdown() {
@@ -2124,63 +2587,40 @@ function performGlobalInstantSearch(rawQuery) {
   const qLower = trimmed.toLowerCase();
   const qNorm = normalizeSearchText(trimmed);
 
-  function matchesText(targetStr) {
-    const t = String(targetStr || "");
-    return t.toLowerCase().indexOf(qLower) !== -1 || normalizeSearchText(t).indexOf(qNorm) !== -1;
+  function matchesIndexEntry(entry) {
+    return (
+      entry.lowerText.indexOf(qLower) !== -1 ||
+      (qNorm.length > 0 && entry.normText.indexOf(qNorm) !== -1)
+    );
   }
 
-  // Nhóm 1: Chuyên đề & Slide giáo trình
-  const matchedLessons = getLessonKeys().filter(function (key) {
-    const item = LESSONS_DATA[key] || {};
-    return (
-      matchesText(item.title) ||
-      matchesText(item.summary) ||
-      matchesText(item.shortDesc) ||
-      matchesText(item.badge) ||
-      matchesText(stripHtmlTags(item.summaryHtml))
-    );
-  }).slice(0, 5);
-
-  // Nhóm 2: Câu hỏi trắc nghiệm
-  const matchedQuestions = ALL_QUIZ_QUESTIONS.filter(function (q) {
-    return (
-      matchesText(q.question) ||
-      matchesText(q.generalExplanation) ||
-      matchesText(q.topic) ||
-      matchesText(q.chapter)
-    );
-  }).slice(0, 5);
-
-  // Nhóm 3: Thẻ ghi nhớ (Flashcards)
-  const matchedFlashcards = ALL_FLASHCARDS.filter(function (fc) {
-    return (
-      matchesText(fc.front) ||
-      matchesText(fc.definition) ||
-      matchesText(fc.methodology) ||
-      matchesText(fc.chapter)
-    );
-  }).slice(0, 5);
+  const matchedLessons = SEARCH_INDEX.lessons.filter(matchesIndexEntry).slice(0, 5);
+  const matchedQuestions = SEARCH_INDEX.questions.filter(matchesIndexEntry).slice(0, 5);
+  const matchedFlashcards = SEARCH_INDEX.flashcards.filter(matchesIndexEntry).slice(0, 5);
 
   const totalMatches = matchedLessons.length + matchedQuestions.length + matchedFlashcards.length;
   if (totalMatches === 0) {
     dropdownEl.innerHTML =
       '<div class="search-empty-msg">Không tìm thấy khái niệm, chuyên đề hay câu hỏi nào khớp với "<strong>' +
-      trimmed.replace(/</g, "&lt;") + '</strong>".</div>';
+      escapeHtml(trimmed) + '</strong>".</div>';
     dropdownEl.classList.add("is-open");
     return;
   }
 
-  let htmlParts = [];
+  const htmlParts = [];
 
   if (matchedLessons.length > 0) {
     htmlParts.push('<div class="search-group-header">📘 Chuyên đề &amp; Slide giáo trình (' + matchedLessons.length + ')</div>');
-    matchedLessons.forEach(function (key) {
-      const item = LESSONS_DATA[key] || {};
+    matchedLessons.forEach(function (entry) {
+      const key = entry.key;
+      const item = entry.item || {};
       const startPg = Number(item.slideStartPage) || 1;
       htmlParts.push(
-        '<button type="button" class="search-result-item" data-search-type="lesson" data-search-id="' + key + '">' +
-          '<span class="search-result-title">' + (item.title || key) + '</span>' +
-          '<span class="search-result-sub">' + (item.badge || "") + ' • Slide trang ' + startPg + ' — ' + (item.shortDesc || item.summary || "") + '</span>' +
+        '<button type="button" class="search-result-item" data-search-type="lesson" data-search-id="' + escapeHtml(key) + '">' +
+          '<span class="search-result-title">' + escapeHtml(item.title || key) + '</span>' +
+          '<span class="search-result-sub">' +
+            escapeHtml(item.badge || "") + ' • Slide trang ' + startPg + ' — ' + escapeHtml(item.shortDesc || item.summary || "") +
+          '</span>' +
         '</button>'
       );
     });
@@ -2188,11 +2628,12 @@ function performGlobalInstantSearch(rawQuery) {
 
   if (matchedQuestions.length > 0) {
     htmlParts.push('<div class="search-group-header">📝 Câu hỏi trắc nghiệm (' + matchedQuestions.length + ')</div>');
-    matchedQuestions.forEach(function (q) {
+    matchedQuestions.forEach(function (entry) {
+      const q = entry.item || {};
       htmlParts.push(
-        '<button type="button" class="search-result-item" data-search-type="question" data-search-id="' + q.id + '">' +
-          '<span class="search-result-title">' + q.question + '</span>' +
-          '<span class="search-result-sub">' + (q.chapter || "") + ' • ' + (q.topic || "") + '</span>' +
+        '<button type="button" class="search-result-item" data-search-type="question" data-search-id="' + escapeHtml(q.id || "") + '">' +
+          '<span class="search-result-title">' + escapeHtml(q.question || "") + '</span>' +
+          '<span class="search-result-sub">' + escapeHtml(q.chapter || "") + ' • ' + escapeHtml(q.topic || "") + '</span>' +
         '</button>'
       );
     });
@@ -2200,11 +2641,12 @@ function performGlobalInstantSearch(rawQuery) {
 
   if (matchedFlashcards.length > 0) {
     htmlParts.push('<div class="search-group-header">🃏 Thẻ ghi nhớ Flashcards (' + matchedFlashcards.length + ')</div>');
-    matchedFlashcards.forEach(function (fc) {
+    matchedFlashcards.forEach(function (entry) {
+      const fc = entry.item || {};
       htmlParts.push(
-        '<button type="button" class="search-result-item" data-search-type="flashcard" data-search-id="' + fc.id + '">' +
-          '<span class="search-result-title">' + fc.front + '</span>' +
-          '<span class="search-result-sub">' + (fc.chapter || "") + ' — ' + (fc.definition || "") + '</span>' +
+        '<button type="button" class="search-result-item" data-search-type="flashcard" data-search-id="' + escapeHtml(fc.id || "") + '">' +
+          '<span class="search-result-title">' + escapeHtml(fc.front || "") + '</span>' +
+          '<span class="search-result-sub">' + escapeHtml(fc.chapter || "") + ' — ' + escapeHtml(fc.definition || "") + '</span>' +
         '</button>'
       );
     });
@@ -2220,13 +2662,10 @@ function handleGlobalSearchResultSelect(type, itemId) {
   if (type === "lesson") {
     const lesson = LESSONS_DATA[itemId];
     if (!lesson) return;
-    switchDashboardView("view-materials");
-    selectLesson(itemId);
-    activateMaterialTab("tab-panel-pdf");
-    const targetPage = Number(lesson.slideStartPage) || 1;
-    setTimeout(function () {
-      queueRenderSlidePage(targetPage, true);
-    }, 100);
+    const targetPage = Math.max(1, Number(lesson.slideStartPage) || 1);
+    switchDashboardView("view-materials", { skipSlideRender: true });
+    activateMaterialTab("tab-panel-pdf", { skipSaveReading: true });
+    selectLesson(itemId, { targetSlidePage: targetPage });
     return;
   }
 
@@ -2391,7 +2830,7 @@ async function loadStudyStreakForUser(uid) {
       }
     }
   } catch (err) {
-    console.warn("[Study Streak] Không thể tải chuỗi ngày tự học từ Firestore:", err);
+    console.error("[Study Streak] Không thể tải chuỗi ngày tự học từ Firestore:", err);
   }
 
   renderStudyStreakCard();
@@ -2458,7 +2897,7 @@ async function recordStudyActivityForStreak(activityType, amount) {
       );
     }
   } catch (err) {
-    console.warn("[Study Streak] Không thể đồng bộ chuỗi ngày tự học lên Firestore:", err);
+    console.error("[Study Streak] Không thể đồng bộ chuỗi ngày tự học lên Firestore:", err);
   }
 }
 
@@ -2471,20 +2910,31 @@ function bindUIEventListeners() {
     });
   });
 
-  // 2. Nút Đăng xuất thật (Firebase Auth signOut -> index.html)
+  // 2. Nút Đăng xuất chuẩn qua ./auth.js (có bảo vệ khi đang làm bài thi thử)
   const guardLogoutBtn = document.getElementById("guard-logout-btn");
   if (guardLogoutBtn) {
     guardLogoutBtn.addEventListener("click", async function () {
-      try {
-        guardLogoutBtn.disabled = true;
-        await signOut(auth);
-      } catch (err) {
-        console.error("[Logout Error]:", err);
-      } finally {
-        window.location.href = "index.html";
+      if (mockExamIsRunning) {
+        const confirmLogout = window.confirm(
+          "Bạn đang trong thời gian làm bài thi thử. Đăng xuất bây giờ sẽ hủy bài làm hiện tại. Bạn có chắc chắn muốn đăng xuất?"
+        );
+        if (!confirmLogout) return;
+        stopMockExamTimer();
+        mockExamIsRunning = false;
       }
+      guardLogoutBtn.disabled = true;
+      await logoutStudent();
     });
   }
+
+  // Cảnh báo trình duyệt khi người học tải lại trang hoặc đóng tab lúc đang thi thử dở
+  window.addEventListener("beforeunload", function (e) {
+    if (mockExamIsRunning) {
+      e.preventDefault();
+      e.returnValue = "";
+      return "";
+    }
+  });
 
   // 3. Nút tải lại tiến độ mới nhất từ Firestore ở Tab 5
   const fetchBtn = document.getElementById("fetch-progress-btn");
@@ -2670,12 +3120,14 @@ function bindUIEventListeners() {
     }
   });
 
-  window.addEventListener("resize", function () {
+  const debouncedSlideResizeHandler = debounce(function () {
     const pdfPanel = document.getElementById("tab-panel-pdf");
     if (currentActiveViewId === "view-materials" && pdfPanel && pdfPanel.classList.contains("active")) {
       queueRenderSlidePage(currentSlidePage);
     }
-  });
+  }, 150);
+
+  window.addEventListener("resize", debouncedSlideResizeHandler);
 
   // 8. Phòng luyện tập Trắc nghiệm & Tự luận AI
   const quizContainer = document.getElementById("quiz-questions-container");
@@ -2688,14 +3140,28 @@ function bindUIEventListeners() {
 
       if (action === "select-option") {
         if (quizAppState.checkedResults[qId]) return;
-        quizAppState.selectedAnswers[qId] = actionBtn.getAttribute("data-option-key");
-        renderQuizView();
+        const chosenOptKey = actionBtn.getAttribute("data-option-key");
+        quizAppState.selectedAnswers[qId] = chosenOptKey;
+        persistQuizSessionForUser();
+
+        const cardEl = document.getElementById("quiz-card-" + qId);
+        if (cardEl) {
+          cardEl.querySelectorAll(".quiz-option-btn").forEach(function (optBtn) {
+            optBtn.classList.toggle("is-selected", optBtn.getAttribute("data-option-key") === chosenOptKey);
+          });
+          const statusEl = document.getElementById("feedback-status-" + qId);
+          if (statusEl) {
+            statusEl.className = "quiz-feedback-status";
+            statusEl.textContent = 'Đã chọn phương án ' + chosenOptKey + ' — Ấn "Kiểm tra" để chấm điểm';
+          }
+        }
       } else if (action === "check-answer") {
         handleCheckAnswer(qId);
       } else if (action === "retry-question") {
         delete quizAppState.selectedAnswers[qId];
         delete quizAppState.checkedResults[qId];
-        renderQuizView();
+        persistQuizSessionForUser();
+        rerenderSingleQuestionCard(qId);
       }
     });
   }
@@ -2705,6 +3171,8 @@ function bindUIEventListeners() {
     resetAllBtn.addEventListener("click", function () {
       quizAppState.selectedAnswers = {};
       quizAppState.checkedResults = {};
+      quizAppState.countedAttemptChapters = {};
+      persistQuizSessionForUser();
       renderQuizView();
     });
   }
@@ -2920,21 +3388,41 @@ function bindUIEventListeners() {
   const saveNoteBtn = document.getElementById("save-lesson-note-btn");
   const noteTextarea = document.getElementById("lesson-personal-note-input");
   if (saveNoteBtn) {
-    saveNoteBtn.addEventListener("click", savePersonalNoteForCurrentLesson);
+    saveNoteBtn.addEventListener("click", function () {
+      savePersonalNoteForCurrentLesson(true);
+    });
   }
   if (noteTextarea) {
-    noteTextarea.addEventListener("blur", savePersonalNoteForCurrentLesson);
+    noteTextarea.addEventListener("input", function () {
+      if (currentLessonId) {
+        noteInputDirtyByLesson[currentLessonId] = true;
+      }
+    });
+    noteTextarea.addEventListener("blur", function () {
+      savePersonalNoteForCurrentLesson(false);
+    });
   }
 
-  // 8F. Sự kiện Tính năng 5: Thanh tìm kiếm nhanh khái niệm (Instant Search) trên Header
+  // 8F. Sự kiện Tính năng 5: Thanh tìm kiếm nhanh khái niệm (Instant Search) trên Header (Debounce 150ms)
   const searchWrapper = document.getElementById("header-search-wrapper");
   const searchInput = document.getElementById("global-instant-search-input");
   const searchClearBtn = document.getElementById("global-search-clear-btn");
   const searchDropdown = document.getElementById("global-search-dropdown");
 
+  const debouncedGlobalInstantSearch = debounce(function (queryValue) {
+    performGlobalInstantSearch(queryValue);
+  }, 150);
+
   if (searchInput) {
     searchInput.addEventListener("input", function () {
-      performGlobalInstantSearch(searchInput.value);
+      const val = searchInput.value;
+      const hasText = val.trim().length > 0;
+      if (searchClearBtn) searchClearBtn.classList.toggle("is-visible", hasText);
+      if (!hasText) {
+        closeGlobalSearchDropdown();
+        return;
+      }
+      debouncedGlobalInstantSearch(val);
     });
     searchInput.addEventListener("focus", function () {
       if (searchInput.value.trim().length > 0) {
@@ -2992,48 +3480,43 @@ function bindUIEventListeners() {
 }
 
 /* ============================================================================
-   KHỞI ĐỘNG ỨNG DỤNG & BẢO VỆ TRANG BẰNG FIREBASE AUTH GUARD
+   KHỞI ĐỘNG ỨNG DỤNG & BẢO VỆ TRANG BẰNG FIREBASE AUTH GUARD (./auth.js)
    ============================================================================ */
 document.addEventListener("DOMContentLoaded", function () {
   renderCurrentDateFormatted();
   bindUIEventListeners();
 
-  if (!auth) {
-    window.location.href = "index.html";
-    return;
-  }
-
-  onAuthStateChanged(auth, async function (user) {
-    if (!user) {
-      window.location.href = "index.html";
-      return;
-    }
-
+  initAuthStateObserver(async function (user, progressData) {
     activeStudentUser = user;
+    isInitialLessonBootstrap = true;
     syncStudentIdentityUI(user);
+    loadQuizSessionForUser(user.uid);
 
-    // Tải song song dữ liệu môn học từ data.json và tiến độ học tập thật từ Firestore
-    const [progressData] = await Promise.all([
-      fetchStudentProgress(user.uid),
+    // Tải song song dữ liệu môn học từ ./data.json và các trạng thái tự học cá nhân
+    await Promise.all([
       loadDynamicCourseData("./data.json"),
       loadFlashcardStateForUser(user.uid),
       loadMistakeQuestionIdsForUser(user.uid),
       loadLastReadingStateForUser(user.uid),
       loadStudyStreakForUser(user.uid)
     ]);
-    isInitialLessonBootstrap = false;
-    rebuildFlashcardsDeck(false);
-    loadMockExamHistoryFromFirestore();
-    updateQuizFilterButtonsCount();
 
     studentProgressMap = progressData || {};
     hydrateCompletedLessonsFromProgress(studentProgressMap);
+    rebuildFlashcardsDeck(false);
+    loadMockExamHistoryFromFirestore();
+    updateQuizFilterButtonsCount();
+    applyQuizChapterFilter(currentQuizChapterFilter);
 
+    // Giữ isInitialLessonBootstrap = true khi nạp bài mặc định để KHÔNG ghi đè mất lastReadingState
     if (currentLessonId) {
-      selectLesson(currentLessonId);
+      selectLesson(currentLessonId, { skipSaveReading: true });
     } else {
       updateProgressCounters();
     }
+
+    isInitialLessonBootstrap = false;
+    renderResumeReadingBanner();
     renderLearningJourneyView();
   });
 });

@@ -3,12 +3,11 @@
  * HỆ THỐNG E-LEARNING TRIẾT HỌC MÁC - LÊNIN (PHI1001)
  * File: auth.js (ES Module)
  * Nhiệm vụ:
- *   1. Xử lý Đăng nhập thủ công bằng Google Pop-up & Đăng xuất về index.html.
- *      (KHÔNG tự động chuyển hướng khi mở index.html).
+ *   1. Xử lý Đăng nhập bằng Google Pop-up & Đăng xuất về ./index.html.
  *   2. Auth Guard cho dashboard.html: Kiểm tra onAuthStateChanged(auth, ...),
- *      chuyển hướng về index.html nếu chưa đăng nhập.
- *   3. Đọc/ghi tiến độ học tập, điểm trắc nghiệm/tự luận và chuyên đề đã hoàn
- *      thành trên Cloud Firestore theo user.uid:
+ *      đồng bộ hồ sơ users/{uid} và chuyển hướng về ./index.html nếu chưa đăng nhập.
+ *   3. Đọc/ghi tiến độ học tập, điểm trắc nghiệm, điểm tự luận AI (tách riêng)
+ *      và chuyên đề đã hoàn thành trên Cloud Firestore theo user.uid:
  *      - users/{user.uid}
  *      - users/{user.uid}/progress/{chapter_id}
  *   4. Hiển thị thông báo trạng thái thân thiện (#firebase-toast-banner).
@@ -100,7 +99,7 @@ export function renderAuthStatusBanner(message, type = "info", durationMs = 5000
  * Đồng bộ hồ sơ người dùng Google thật vào users/{user.uid}
  * @param {Object} user - Firebase User object
  */
-async function syncUserProfileToFirestore(user) {
+export async function syncUserProfileToFirestore(user) {
   if (!db || !user || !user.uid) return;
   try {
     const userProfileRef = doc(db, "users", user.uid);
@@ -116,14 +115,14 @@ async function syncUserProfileToFirestore(user) {
       { merge: true }
     );
   } catch (err) {
-    console.warn("[Auth] Không thể cập nhật hồ sơ người dùng trên Firestore:", err);
+    console.error("[Auth Error] Không thể cập nhật hồ sơ người dùng trên Firestore:", err);
   }
 }
 
 /**
  * 1. Đăng nhập thủ công bằng Google Pop-up
  *    - Luôn bật hộp thoại chọn tài khoản Google (prompt: "select_account").
- *    - Không tự động chuyển hướng khi mở index.html; chỉ thực thi khi người dùng bấm nút đăng nhập.
+ *    - Đồng bộ hồ sơ người dùng vào users/{uid} ngay sau khi xác thực.
  * @returns {Promise<Object|null>} Firebase User nếu thành công, hoặc null nếu thất bại/hủy
  */
 export async function loginWithGooglePopup() {
@@ -160,7 +159,7 @@ export async function loginWithGooglePopup() {
 }
 
 /**
- * 2. Đăng xuất tài khoản Google và chuyển hướng thẳng về trang index.html
+ * 2. Đăng xuất tài khoản Google và chuyển hướng thẳng về trang ./index.html
  */
 export async function logoutStudent() {
   try {
@@ -171,35 +170,36 @@ export async function logoutStudent() {
   } catch (error) {
     console.error("[Auth Error] Lỗi khi đăng xuất:", error);
   } finally {
-    window.location.href = "index.html";
+    window.location.href = "./index.html";
   }
 }
 
 /**
  * 3. Auth Guard dành riêng cho dashboard.html:
- *    - Nếu chưa đăng nhập (!user) -> tự động chuyển hướng về index.html.
- *    - Nếu đã đăng nhập -> đồng bộ hồ sơ thật và tải dữ liệu tiến độ từ Firestore.
- *    (Lưu ý: KHÔNG gọi hàm này trên index.html để giữ luồng đăng nhập thủ công).
+ *    - Nếu chưa đăng nhập (!user) -> tự động chuyển hướng về ./index.html.
+ *    - Nếu đã đăng nhập -> đồng bộ hồ sơ thật và tải dữ liệu tiến độ từ Firestore song song.
  * @param {Function} onUserChangedCallback - Hàm callback nhận (user, progressMap)
  * @returns {Function|null} Hàm unsubscribe của onAuthStateChanged
  */
 export function initAuthStateObserver(onUserChangedCallback) {
   if (!auth) {
-    window.location.href = "index.html";
+    window.location.href = "./index.html";
     return null;
   }
 
   return onAuthStateChanged(auth, async function (user) {
     if (!user) {
       currentAuthenticatedUser = null;
-      window.location.href = "index.html";
+      window.location.href = "./index.html";
       return;
     }
 
     currentAuthenticatedUser = user;
-    await syncUserProfileToFirestore(user);
+    const [, progressMap] = await Promise.all([
+      syncUserProfileToFirestore(user),
+      fetchStudentProgress(user.uid)
+    ]);
 
-    const progressMap = await fetchStudentProgress(user.uid);
     if (typeof onUserChangedCallback === "function") {
       onUserChangedCallback(user, progressMap);
     }
@@ -234,11 +234,13 @@ export async function fetchStudentProgress(uid) {
 }
 
 /**
- * 5. Lưu điểm trắc nghiệm / tự luận theo chương lên Cloud Firestore:
- *    Document: users/{uid}/progress/{chapterId}
+ * 5A. Lưu điểm trắc nghiệm theo chương lên Cloud Firestore:
+ *     Document: users/{uid}/progress/{chapterId}
+ *     - Không cộng dồn attempts ảo trên từng câu đơn lẻ khi truyền incrementAttempt: false.
+ *     - Không ghi đè các trường điểm Tự luận AI (lastEssayScore, highestEssayScore).
  * @param {string} uid - Firebase user.uid
- * @param {string} chapterId - Mã chương (ví dụ: "chuong_1", "chuong_2", "chuong_3")
- * @param {Object} quizResult - { correctCount, totalQuestions, chapterTitle }
+ * @param {string} chapterId - Mã chương ("chuong_1", "chuong_2", "chuong_3")
+ * @param {Object} quizResult - { correctCount, totalQuestions, chapterTitle, incrementAttempt? }
  * @returns {Promise<Object|null>} Dữ liệu đã lưu hoặc null nếu lỗi
  */
 export async function saveQuizProgressToFirestore(uid, chapterId, quizResult) {
@@ -250,52 +252,122 @@ export async function saveQuizProgressToFirestore(uid, chapterId, quizResult) {
     const safeResult = quizResult || {};
     const correctCount = Math.max(0, Number(safeResult.correctCount) || 0);
     const totalQuestions = Math.max(1, Number(safeResult.totalQuestions) || 1);
-    const scoreOutOf10 = Math.round((correctCount / totalQuestions) * 100) / 10;
-    const accuracyPercent = Math.min(100, Math.round((correctCount / totalQuestions) * 100));
+    const clampedCorrect = Math.min(correctCount, totalQuestions);
+    const scoreOutOf10 = Math.round((clampedCorrect / totalQuestions) * 100) / 10;
+    const accuracyPercent = Math.min(100, Math.round((clampedCorrect / totalQuestions) * 100));
+    const shouldIncrementAttempt =
+      typeof safeResult.incrementAttempt === "boolean" ? safeResult.incrementAttempt : true;
 
     const progressDocRef = doc(db, "users", uid, "progress", chapterId);
     const existingSnap = await getDoc(progressDocRef);
 
+    let oldData = {};
     let previousHighest = scoreOutOf10;
     let previousAttempts = 0;
     let existingCompletedLessons = [];
+    let wasAlreadyPassed = false;
 
     if (existingSnap.exists()) {
-      const oldData = existingSnap.data() || {};
+      oldData = existingSnap.data() || {};
       previousHighest = Math.max(Number(oldData.highestScore) || 0, scoreOutOf10);
       previousAttempts = Number(oldData.attempts) || 0;
+      wasAlreadyPassed = Boolean(oldData.isPassed) || previousHighest >= 5;
       if (Array.isArray(oldData.completedLessons)) {
         existingCompletedLessons = oldData.completedLessons;
       }
     }
 
+    const nextAttempts = shouldIncrementAttempt
+      ? previousAttempts + 1
+      : Math.max(1, previousAttempts);
+
     const payloadToSave = {
       uid: uid,
       chapterId: chapterId,
-      chapterTitle: safeResult.chapterTitle || chapterId,
+      chapterTitle: safeResult.chapterTitle || oldData.chapterTitle || chapterId,
       lastScore: scoreOutOf10,
       highestScore: previousHighest,
-      correctCount: correctCount,
+      correctCount: clampedCorrect,
       totalQuestions: totalQuestions,
       accuracyPercent: accuracyPercent,
-      attempts: previousAttempts + 1,
+      attempts: nextAttempts,
       completedLessons: existingCompletedLessons,
-      isPassed: accuracyPercent >= 50,
+      isPassed: wasAlreadyPassed || accuracyPercent >= 50,
       updatedAt: serverTimestamp(),
       updatedAtClientISO: new Date().toISOString()
     };
 
     await setDoc(progressDocRef, payloadToSave, { merge: true });
     showFriendlyBanner(
-      "✓ Đã đồng bộ điểm " + scoreOutOf10.toFixed(1) + "/10 lên đám mây thành công!",
+      "✓ Đã đồng bộ điểm trắc nghiệm " + scoreOutOf10.toFixed(1) + "/10 lên đám mây!",
       "success"
     );
 
-    return payloadToSave;
+    return Object.assign({}, oldData, payloadToSave);
   } catch (error) {
-    console.error("[Firestore Write Error] Lỗi khi lưu điểm lên Firestore:", error);
+    console.error("[Firestore Write Error] Lỗi khi lưu điểm trắc nghiệm lên Firestore:", error);
     showFriendlyBanner(
       "Không thể đồng bộ điểm lên Firestore: " + (error && error.message ? error.message : "Lỗi kết nối."),
+      "warning"
+    );
+    return null;
+  }
+}
+
+/**
+ * 5B. Lưu riêng điểm Tự luận AI theo chương lên Cloud Firestore:
+ *     Document: users/{uid}/progress/{chapterId}
+ *     - Tách riêng lastEssayScore, highestEssayScore, essayAttempts khỏi điểm trắc nghiệm.
+ * @param {string} uid - Firebase user.uid
+ * @param {string} chapterId - Mã chương ("chuong_1", "chuong_2", "chuong_3")
+ * @param {Object} essayResult - { score10, chapterTitle }
+ * @returns {Promise<Object|null>} Dữ liệu đã hợp nhất hoặc null nếu lỗi
+ */
+export async function saveEssayProgressToFirestore(uid, chapterId, essayResult) {
+  if (!uid || !chapterId || !db) {
+    return null;
+  }
+
+  try {
+    const safeEssay = essayResult || {};
+    const rawScore = Number(safeEssay.score10) || 0;
+    const essayScore10 = Math.round(Math.min(10, Math.max(0, rawScore)) * 10) / 10;
+
+    const progressDocRef = doc(db, "users", uid, "progress", chapterId);
+    const existingSnap = await getDoc(progressDocRef);
+
+    let oldData = {};
+    let previousHighestEssay = essayScore10;
+    let previousEssayAttempts = 0;
+
+    if (existingSnap.exists()) {
+      oldData = existingSnap.data() || {};
+      previousHighestEssay = Math.max(Number(oldData.highestEssayScore) || 0, essayScore10);
+      previousEssayAttempts = Number(oldData.essayAttempts) || 0;
+    }
+
+    const payloadToSave = {
+      uid: uid,
+      chapterId: chapterId,
+      chapterTitle: safeEssay.chapterTitle || oldData.chapterTitle || chapterId,
+      lastEssayScore: essayScore10,
+      highestEssayScore: previousHighestEssay,
+      essayAttempts: previousEssayAttempts + 1,
+      updatedAt: serverTimestamp(),
+      updatedAtClientISO: new Date().toISOString()
+    };
+
+    await setDoc(progressDocRef, payloadToSave, { merge: true });
+    showFriendlyBanner(
+      "✓ Đã đồng bộ điểm Tự luận AI " + essayScore10.toFixed(1) + "/10 lên đám mây!",
+      "success"
+    );
+
+    return Object.assign({}, oldData, payloadToSave);
+  } catch (error) {
+    console.error("[Firestore Write Error] Lỗi khi lưu điểm tự luận lên Firestore:", error);
+    showFriendlyBanner(
+      "Không thể đồng bộ điểm tự luận lên Firestore: " + (error && error.message ? error.message : "Lỗi kết nối."),
       "warning"
     );
     return null;
