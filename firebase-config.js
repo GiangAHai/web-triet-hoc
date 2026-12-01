@@ -4,7 +4,7 @@
  * File: firebase-config.js
  * Nhiệm vụ: Cấu hình và khởi tạo kết nối Firebase (Authentication & Firestore)
  *           Sử dụng Firebase Modular SDK v10.14.1 qua CDN (gstatic.com)
- *           Tương thích 100% trên GitHub Pages & Web tĩnh (không dùng npm).
+ *           Tương thích 100% trên Cloudflare Pages (https://tuhoctriethoc.pages.dev) & localhost (không dùng npm).
  * ============================================================================
  */
 

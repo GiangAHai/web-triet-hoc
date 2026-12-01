@@ -3,10 +3,10 @@
  * HỆ THỐNG E-LEARNING TRIẾT HỌC MÁC - LÊNIN (PHI1001)
  * File: app.js (ES Module)
  * Chức năng đầy đủ 100%:
- *   1. Kết nối trực tiếp Firebase Authentication & Cloud Firestore qua firebase-config.js và auth.js.
- *   2. Auth Guard: Tự động chuyển hướng về index.html nếu chưa đăng nhập; hiển thị tên thật,
- *      email và ảnh đại diện Google của người học.
- *   3. Đồng bộ dữ liệu động 100% từ data.json (Object.keys(data.lessons).length).
+ *   1. Kết nối trực tiếp Firebase Authentication & Cloud Firestore qua ./firebase-config.js và ./auth.js.
+ *   2. Auth Guard: Tự động chuyển hướng về ./index.html nếu chưa đăng nhập; hiển thị tên thật,
+ *      email và ảnh đại diện Google của người học (tương thích https://tuhoctriethoc.pages.dev & localhost).
+ *   3. Đồng bộ dữ liệu động 100% từ ./data.json (Object.keys(data.lessons).length).
  *   4. Native Web Slide Viewer sử dụng Mozilla PDF.js (v3.11.174 UMD) render trên <canvas> + Smart Cache.
  *   5. Phòng luyện tập Trắc nghiệm (tự động lưu điểm lên Firestore) & Tự luận chấm bằng Gemini API.
  * ============================================================================
@@ -578,7 +578,7 @@ function renderVirtualHiDPISlideToCanvas(pageNum) {
   ctx.fillStyle = "#64748B";
   ctx.font = "600 " + Math.round(12 * scaleUnit) + "px 'Be Vietnam Pro', sans-serif";
   ctx.fillText(
-    "Không tìm thấy tệp slide PDF tại " + (matchedLesson.slidePdfPath || DEFAULT_SLIDE_PDF_PATH) + " — Đang hiển thị bản tóm tắt trực quan.",
+    "Không tìm thấy tệp slide PDF tại " + normalizeRelativeAssetPath(matchedLesson.slidePdfPath || DEFAULT_SLIDE_PDF_PATH) + " — Đang hiển thị bản tóm tắt trực quan.",
     Math.round(36 * scaleUnit),
     cssHeight - Math.round(16 * scaleUnit)
   );

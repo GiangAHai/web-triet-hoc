@@ -92,14 +92,16 @@ const quizAppState = {
  */
 async function fetchQuizQuestions(jsonPath) {
   try {
-    const response = await fetch(jsonPath, { cache: "no-store" });
+    const response = await fetch(jsonPath, { cache: "no-cache" });
     if (!response.ok) {
       throw new Error("Không thể tải file dữ liệu câu hỏi (HTTP " + response.status + ")");
     }
-    const questions = await response.json();
-    return Array.isArray(questions) ? questions : FALLBACK_QUIZ_DATA;
+    const parsed = await response.json();
+    if (Array.isArray(parsed)) return parsed;
+    if (parsed && Array.isArray(parsed.questions)) return parsed.questions;
+    return FALLBACK_QUIZ_DATA;
   } catch (error) {
-    // Khi chạy cục bộ không qua HTTP Server hoặc trong môi trường sandbox, sử dụng bản sao data.json chuẩn
+    console.error("[Quiz Data Load Error] Sử dụng dữ liệu dự phòng:", error);
     return FALLBACK_QUIZ_DATA;
   }
 }
@@ -349,6 +351,6 @@ async function initPhilosophyQuiz(dataSourceUrl) {
 
 // Khởi chạy tự động khi mở trang quiz.html
 document.addEventListener('DOMContentLoaded', function() {
-  const defaultJsonUrl = 'data.json';
+  const defaultJsonUrl = './data.json';
   initPhilosophyQuiz(defaultJsonUrl);
 });

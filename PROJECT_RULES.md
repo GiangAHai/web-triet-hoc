@@ -10,13 +10,13 @@
 
 \- AI Integration: Coze Web SDK.
 
-\- Hosting: GitHub Pages.
+\- Hosting: Cloudflare Pages (https://tuhoctriethoc.pages.dev).
 
 
 
 \## 2. File Structure \& Pathing
 
-\- Luôn sử dụng đường dẫn tương đối (ví dụ: `./css/style.css`, `./js/auth.js`) cho mọi assets, script để tránh lỗi 404 khi deploy lên GitHub Pages.
+\- Luôn sử dụng đường dẫn tương đối (ví dụ: `./style.css`, `./auth.js`, `./data.json`) cho mọi assets, script để tránh lỗi 404 khi deploy lên Cloudflare Pages (`https://tuhoctriethoc.pages.dev`) và localhost.
 
 \- Chia nhỏ logic JavaScript theo chức năng (auth.js, db.js, coze.js) thay vì viết gộp vào một file khổng lồ.
 
