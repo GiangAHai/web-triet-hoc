@@ -75,14 +75,25 @@ const CURRICULUM_CHAPTERS_META = [
 let LESSONS_DATA = {};
 let ALL_QUIZ_QUESTIONS = [];
 let ESSAY_PROMPTS_DATA = [];
+let ALL_ESSAY_QUESTIONS = [];
 let ALL_FLASHCARDS = [];
 
 /* Chỉ mục tìm kiếm tiền xử lý 1 lần khi nạp data.json */
 let SEARCH_INDEX = {
   lessons: [],
   questions: [],
+  essays: [],
   flashcards: []
 };
+
+/* Trạng thái Tab 2 Phòng luyện tập: Ngân hàng 66 câu Tự luận */
+let essayChapterFilter = "all"; // "all" | "ch1" | "ch2" | "ch3"
+let essaySearchQuery = "";
+let essayFilteredList = [];
+let activeEssayQuestionId = "tl-1";
+let isSampleAnswerVisible = false;
+let essayDraftsByQuestion = {};
+let essayResultsByQuestion = {};
 
 /* Trạng thái Tính năng 1: Thẻ ghi nhớ (Flashcards 3D) */
 let activePracticeModeId = "practice-pane-single";
@@ -1379,7 +1390,7 @@ function renderQuizView() {
             : "Chuyên đề/Chương này đang được cập nhật ngân hàng câu hỏi") +
         '</h3>' +
         '<p style="font-size:0.88rem;max-width:540px;margin:0 auto 1rem;">' +
-          'Bạn có thể chọn chương khác hoặc luyện tập phần <strong>Tự luận chấm bằng Gemini AI</strong> ngay bên dưới.' +
+          'Bạn có thể chọn chương khác hoặc chuyển sang tab <strong>2. Luyện tập tự luận</strong> để ôn tập 66 câu tự luận.' +
         '</p>' +
         '<button type="button" class="btn btn-secondary btn-sm" id="empty-quiz-show-all-btn">' +
           'Xem tất cả câu hỏi hiện có' +
@@ -1559,8 +1570,390 @@ async function handleCheckAnswer(questionId) {
   await recordStudyActivityForStreak("quiz", 1);
 }
 
+/* ============================================================================
+   TAB 2 PHÒNG LUYỆN TẬP: NGÂN HÀNG 66 CÂU TỰ LUẬN, ĐÁP ÁN CHUẨN & GEMINI AI / RUBRIC
+   ============================================================================ */
+
+function mapEssayChapterToFirestoreId(rawChap) {
+  const c = String(rawChap || "").toLowerCase().trim();
+  if (c === "ch1" || c === "chuong_1") return "chuong_1";
+  if (c === "ch2" || c === "chuong_2") return "chuong_2";
+  if (c === "ch3" || c === "chuong_3") return "chuong_3";
+  return "chuong_1";
+}
+
+function normalizeEssayShortChap(rawChap) {
+  const c = String(rawChap || "").toLowerCase().trim();
+  if (c === "ch1" || c === "chuong_1") return "ch1";
+  if (c === "ch2" || c === "chuong_2") return "ch2";
+  if (c === "ch3" || c === "chuong_3") return "ch3";
+  return "ch1";
+}
+
+function getEssayChapterShortLabel(rawChap) {
+  const shortKey = normalizeEssayShortChap(rawChap);
+  if (shortKey === "ch1") return "Chương 1";
+  if (shortKey === "ch2") return "Chương 2";
+  return "Chương 3";
+}
+
+function getEssayChapterFullTitle(rawChap) {
+  const fsChapId = mapEssayChapterToFirestoreId(rawChap);
+  const meta = CURRICULUM_CHAPTERS.find(function (item) {
+    return item.chapterId === fsChapId;
+  });
+  return meta ? (meta.chapterNumber + ": " + meta.title) : getEssayChapterShortLabel(rawChap);
+}
+
+function getEssayDraftStorageKey(uid) {
+  return "triet_hoc_essay_drafts_" + (uid || "guest");
+}
+
+function loadEssayDraftsForUser(uid) {
+  essayDraftsByQuestion = {};
+  essayResultsByQuestion = {};
+  if (!uid) return;
+  try {
+    const raw = localStorage.getItem(getEssayDraftStorageKey(uid));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        essayDraftsByQuestion = parsed;
+      }
+    }
+  } catch (e) {}
+}
+
+function persistEssayDraftsForUser() {
+  if (!activeStudentUser || !activeStudentUser.uid) return;
+  try {
+    localStorage.setItem(
+      getEssayDraftStorageKey(activeStudentUser.uid),
+      JSON.stringify(essayDraftsByQuestion)
+    );
+  } catch (e) {}
+}
+
+function getActiveEssayQuestionObj() {
+  if (ALL_ESSAY_QUESTIONS.length > 0) {
+    const found = ALL_ESSAY_QUESTIONS.find(function (item) {
+      return item.id === activeEssayQuestionId;
+    });
+    if (found) return found;
+    if (essayFilteredList.length > 0) return essayFilteredList[0];
+    return ALL_ESSAY_QUESTIONS[0];
+  }
+  return ESSAY_PROMPTS_DATA[0] || null;
+}
+
+function updateEssayFilterButtonsCount() {
+  const totalCount = ALL_ESSAY_QUESTIONS.length;
+  const ch1Count = ALL_ESSAY_QUESTIONS.filter(function (q) { return normalizeEssayShortChap(q.chapter) === "ch1"; }).length;
+  const ch2Count = ALL_ESSAY_QUESTIONS.filter(function (q) { return normalizeEssayShortChap(q.chapter) === "ch2"; }).length;
+  const ch3Count = ALL_ESSAY_QUESTIONS.filter(function (q) { return normalizeEssayShortChap(q.chapter) === "ch3"; }).length;
+
+  const btnAll = document.getElementById("essay-chap-btn-all");
+  const btnCh1 = document.getElementById("essay-chap-btn-ch1");
+  const btnCh2 = document.getElementById("essay-chap-btn-ch2");
+  const btnCh3 = document.getElementById("essay-chap-btn-ch3");
+  const statTotalEl = document.getElementById("essay-stat-total");
+
+  if (btnAll) btnAll.textContent = "Tất cả (" + totalCount + " câu)";
+  if (btnCh1) btnCh1.textContent = "Chương 1 (" + ch1Count + " câu)";
+  if (btnCh2) btnCh2.textContent = "Chương 2 (" + ch2Count + " câu)";
+  if (btnCh3) btnCh3.textContent = "Chương 3 (" + ch3Count + " câu)";
+  if (statTotalEl) statTotalEl.textContent = totalCount + " câu";
+}
+
+function matchesEssayQuery(item, trimmedQuery) {
+  if (!trimmedQuery) return true;
+  const qLower = trimmedQuery.toLowerCase();
+  const qNorm = normalizeSearchText(trimmedQuery);
+
+  // Kiểm tra truy vấn theo số câu: "15", "Câu 15", "cau 15", "tl-15"
+  const numMatch = qNorm.match(/^(?:cau|tl)?[\s\-.:#]*0*([0-9]+)$/);
+  if (numMatch) {
+    const targetNum = parseInt(numMatch[1], 10);
+    if (!isNaN(targetNum) && targetNum >= 1 && targetNum <= 66) {
+      return Number(item.number) === targetNum;
+    }
+  }
+
+  const numLabel = "câu " + item.number + " cau " + item.number + " " + (item.id || "");
+  const kwStr = Array.isArray(item.keywords) ? item.keywords.join(" ") : "";
+  const titlePool = (numLabel + " " + (item.question || "") + " " + kwStr).toLowerCase();
+  const titleNorm = normalizeSearchText(titlePool);
+
+  if (titlePool.indexOf(qLower) !== -1 || (qNorm && titleNorm.indexOf(qNorm) !== -1)) {
+    return true;
+  }
+
+  const ansLower = String(item.sampleAnswer || "").toLowerCase();
+  if (ansLower.indexOf(qLower) !== -1) {
+    return true;
+  }
+  if (qNorm && qNorm.length >= 3) {
+    const ansNorm = normalizeSearchText(item.sampleAnswer || "");
+    return ansNorm.indexOf(qNorm) !== -1;
+  }
+  return false;
+}
+
+function formatSampleAnswerSafeHtml(rawSampleAnswer) {
+  const lines = String(rawSampleAnswer || "").split(/\r?\n/);
+  const htmlLines = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (!trimmed) continue;
+    const safeLine = escapeHtml(trimmed);
+
+    if (/^([0-9]+\.|[IVX]+\.)\s+/.test(trimmed)) {
+      htmlLines.push('<p class="essay-sample-line is-heading">' + safeLine + '</p>');
+    } else if (/^(\*|[a-zA-ZđĐ][.)])\s+/.test(trimmed)) {
+      htmlLines.push('<p class="essay-sample-line is-subheading">' + safeLine + '</p>');
+    } else if (/^(\+|•)\s+/.test(trimmed)) {
+      htmlLines.push('<p class="essay-sample-line is-subbullet">' + safeLine + '</p>');
+    } else {
+      htmlLines.push('<p class="essay-sample-line">' + safeLine + '</p>');
+    }
+  }
+
+  if (htmlLines.length === 0) {
+    return '<p class="essay-sample-line">Đang cập nhật nội dung đáp án chuẩn cho câu hỏi này.</p>';
+  }
+  return htmlLines.join("");
+}
+
+function setSampleAnswerVisibility(visible) {
+  isSampleAnswerVisible = Boolean(visible);
+  const boxEl = document.getElementById("essay-sample-answer-box");
+  const toggleBtn = document.getElementById("toggle-sample-answer-btn");
+
+  if (boxEl) {
+    boxEl.classList.toggle("is-visible", isSampleAnswerVisible);
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", isSampleAnswerVisible ? "true" : "false");
+    toggleBtn.textContent = isSampleAnswerVisible ? "🙈 Ẩn đáp án chuẩn" : "📖 Xem đáp án chuẩn";
+  }
+}
+
+function renderActiveEssayDetail() {
+  const item = getActiveEssayQuestionObj();
+  if (!item) return;
+
+  const qId = item.id || ("tl-" + (item.number || 1));
+  const qNum = Number(item.number) || 1;
+  const paddedNum = String(qNum).padStart(2, "0");
+  const chapLabel = getEssayChapterShortLabel(item.chapter || item.chapterId);
+  const idxInFiltered = essayFilteredList.findIndex(function (x) { return x.id === qId; });
+
+  const statActiveEl = document.getElementById("essay-stat-active-num");
+  const badgeEl = document.getElementById("essay-active-chapter-badge");
+  const posEl = document.getElementById("essay-position-indicator");
+  const promptEl = document.getElementById("essay-active-prompt-text");
+  const keywordsRowEl = document.getElementById("essay-active-keywords-row");
+  const selectEl = document.getElementById("essay-prompt-select");
+  const prevBtn = document.getElementById("essay-prev-btn");
+  const nextBtn = document.getElementById("essay-next-btn");
+  const answerInputEl = document.getElementById("essay-student-answer");
+  const resultBoxEl = document.getElementById("essay-ai-result-box");
+  const sampleTitleEl = document.getElementById("essay-sample-title");
+  const sampleContentEl = document.getElementById("essay-sample-answer-content");
+
+  if (statActiveEl) statActiveEl.textContent = "Câu " + paddedNum;
+  if (badgeEl) badgeEl.textContent = "Câu " + paddedNum + " • " + chapLabel;
+  if (posEl) {
+    posEl.textContent =
+      idxInFiltered !== -1
+        ? ("Vị trí " + (idxInFiltered + 1) + " / " + essayFilteredList.length + " câu đang lọc")
+        : ("Câu " + qNum + " / " + ALL_ESSAY_QUESTIONS.length);
+  }
+  if (promptEl) {
+    promptEl.textContent = "Câu " + qNum + ": " + (item.question || item.prompt || "");
+  }
+
+  if (keywordsRowEl) {
+    const kws = Array.isArray(item.keywords)
+      ? item.keywords
+      : (Array.isArray(item.rubricKeywords) ? item.rubricKeywords : []);
+    keywordsRowEl.innerHTML = kws.map(function (kw) {
+      return '<span class="essay-keyword-chip">🔑 ' + escapeHtml(kw) + '</span>';
+    }).join("");
+  }
+
+  if (selectEl && selectEl.value !== qId) {
+    selectEl.value = qId;
+  }
+
+  if (prevBtn) prevBtn.disabled = (idxInFiltered <= 0);
+  if (nextBtn) nextBtn.disabled = (idxInFiltered === -1 || idxInFiltered >= essayFilteredList.length - 1);
+
+  if (answerInputEl) {
+    const savedDraft = Object.prototype.hasOwnProperty.call(essayDraftsByQuestion, qId)
+      ? essayDraftsByQuestion[qId]
+      : "";
+    if (answerInputEl.value !== savedDraft) {
+      answerInputEl.value = savedDraft;
+    }
+  }
+
+  if (resultBoxEl) {
+    const prevResultHtml = essayResultsByQuestion[qId] || "";
+    if (prevResultHtml) {
+      resultBoxEl.className = "essay-ai-result-box is-visible";
+      resultBoxEl.innerHTML = prevResultHtml;
+    } else {
+      resultBoxEl.className = "essay-ai-result-box";
+      resultBoxEl.innerHTML = "";
+    }
+  }
+
+  if (sampleTitleEl) {
+    sampleTitleEl.textContent = "Đáp án chuẩn — Câu " + qNum + " (" + chapLabel + ")";
+  }
+  if (sampleContentEl) {
+    sampleContentEl.innerHTML = formatSampleAnswerSafeHtml(item.sampleAnswer || "");
+  }
+
+  // Đồng bộ trạng thái active trên danh sách cột trái
+  const sidebarListEl = document.getElementById("essay-questions-sidebar-list");
+  if (sidebarListEl) {
+    sidebarListEl.querySelectorAll(".essay-list-item-btn").forEach(function (btn) {
+      const isCurr = btn.getAttribute("data-essay-select-id") === qId;
+      btn.classList.toggle("is-active", isCurr);
+      btn.setAttribute("aria-selected", isCurr ? "true" : "false");
+    });
+  }
+}
+
+function selectEssayQuestion(targetQuestionId, options) {
+  const opts = options || {};
+  if (!targetQuestionId) return;
+
+  // Lưu bản nháp hiện tại trước khi chuyển câu
+  const answerInputEl = document.getElementById("essay-student-answer");
+  if (answerInputEl && activeEssayQuestionId) {
+    essayDraftsByQuestion[activeEssayQuestionId] = answerInputEl.value;
+    persistEssayDraftsForUser();
+  }
+
+  activeEssayQuestionId = targetQuestionId;
+  if (!opts.keepSampleOpen) {
+    setSampleAnswerVisibility(false);
+  }
+  renderActiveEssayDetail();
+
+  if (opts.scrollSidebarItem) {
+    const sidebarListEl = document.getElementById("essay-questions-sidebar-list");
+    if (sidebarListEl) {
+      const activeBtn = sidebarListEl.querySelector('.essay-list-item-btn[data-essay-select-id="' + targetQuestionId + '"]');
+      if (activeBtn && typeof activeBtn.scrollIntoView === "function") {
+        activeBtn.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
+    }
+  }
+}
+
+function renderEssaySidebarAndDropdown() {
+  const sidebarListEl = document.getElementById("essay-questions-sidebar-list");
+  const selectEl = document.getElementById("essay-prompt-select");
+  const listBadgeEl = document.getElementById("essay-list-count-badge");
+  const statFilteredEl = document.getElementById("essay-stat-filtered");
+  const searchMetaEl = document.getElementById("essay-search-result-meta");
+  const emptyEl = document.getElementById("essay-empty-state");
+  const workspaceEl = document.getElementById("essay-workspace-layout");
+
+  const filteredCount = essayFilteredList.length;
+  const totalCount = ALL_ESSAY_QUESTIONS.length;
+
+  if (listBadgeEl) listBadgeEl.textContent = filteredCount + " câu";
+  if (statFilteredEl) statFilteredEl.textContent = filteredCount + " câu";
+  if (searchMetaEl) searchMetaEl.textContent = "Hiển thị " + filteredCount + " / " + totalCount + " câu hỏi";
+
+  if (filteredCount === 0) {
+    if (emptyEl) emptyEl.style.display = "block";
+    if (workspaceEl) workspaceEl.style.display = "none";
+    return;
+  }
+
+  if (emptyEl) emptyEl.style.display = "none";
+  if (workspaceEl) workspaceEl.style.display = "";
+
+  if (sidebarListEl) {
+    sidebarListEl.innerHTML = essayFilteredList.map(function (item) {
+      const isCurr = item.id === activeEssayQuestionId;
+      const padded = String(item.number || 1).padStart(2, "0");
+      const chapShort = getEssayChapterShortLabel(item.chapter);
+      return (
+        '<button type="button" role="option" aria-selected="' + (isCurr ? "true" : "false") + '"' +
+          ' class="essay-list-item-btn' + (isCurr ? " is-active" : "") + '"' +
+          ' data-essay-select-id="' + escapeHtml(item.id) + '">' +
+          '<div class="essay-list-item-top">' +
+            '<span>Câu ' + escapeHtml(padded) + '</span>' +
+            '<span class="essay-list-item-chap">' + escapeHtml(chapShort) + '</span>' +
+          '</div>' +
+          '<div class="essay-list-item-question">' + escapeHtml(item.question || "") + '</div>' +
+        '</button>'
+      );
+    }).join("");
+  }
+
+  if (selectEl) {
+    selectEl.innerHTML = essayFilteredList.map(function (item) {
+      const padded = String(item.number || 1).padStart(2, "0");
+      const chapShort = getEssayChapterShortLabel(item.chapter).replace("Chương ", "Ch.");
+      const shortQ = String(item.question || "").length > 88
+        ? (String(item.question || "").slice(0, 88) + "...")
+        : String(item.question || "");
+      const selAttr = item.id === activeEssayQuestionId ? " selected" : "";
+      return (
+        '<option value="' + escapeHtml(item.id) + '"' + selAttr + '>' +
+          'Câu ' + escapeHtml(padded) + ' (' + escapeHtml(chapShort) + ') — ' + escapeHtml(shortQ) +
+        '</option>'
+      );
+    }).join("");
+  }
+
+  renderActiveEssayDetail();
+}
+
+function applyEssayFilterAndSearch(preserveActiveIfPresent) {
+  document.querySelectorAll(".essay-filter-chap-btn").forEach(function (btn) {
+    const isMatch = btn.getAttribute("data-essay-chapter") === essayChapterFilter;
+    btn.className = isMatch
+      ? "btn btn-primary btn-sm essay-filter-chap-btn"
+      : "btn btn-secondary btn-sm essay-filter-chap-btn";
+  });
+
+  const clearBtn = document.getElementById("essay-search-clear-btn");
+  const trimmedQ = String(essaySearchQuery || "").trim();
+  if (clearBtn) {
+    clearBtn.classList.toggle("is-visible", trimmedQ.length > 0);
+  }
+
+  essayFilteredList = ALL_ESSAY_QUESTIONS.filter(function (item) {
+    const chapOk =
+      essayChapterFilter === "all" ||
+      normalizeEssayShortChap(item.chapter) === essayChapterFilter;
+    if (!chapOk) return false;
+    return matchesEssayQuery(item, trimmedQ);
+  });
+
+  const stillExists = essayFilteredList.some(function (item) {
+    return item.id === activeEssayQuestionId;
+  });
+
+  if ((!preserveActiveIfPresent || !stillExists) && essayFilteredList.length > 0) {
+    activeEssayQuestionId = essayFilteredList[0].id;
+    setSampleAnswerVisibility(false);
+  }
+
+  renderEssaySidebarAndDropdown();
+}
+
 async function evaluateEssayWithGeminiAI() {
-  const promptSelectEl = document.getElementById("essay-prompt-select");
   const answerInputEl = document.getElementById("essay-student-answer");
   const apiKeyInputEl = document.getElementById("gemini-api-key-input");
   const resultBoxEl = document.getElementById("essay-ai-result-box");
@@ -1568,30 +1961,43 @@ async function evaluateEssayWithGeminiAI() {
 
   if (!answerInputEl || !resultBoxEl) return;
   const studentText = answerInputEl.value.trim();
-  const selectedPromptId = promptSelectEl ? promptSelectEl.value : "essay_ch2";
-  const promptObj = ESSAY_PROMPTS_DATA.find(function (p) { return p.id === selectedPromptId; }) || ESSAY_PROMPTS_DATA[0];
-
+  const promptObj = getActiveEssayQuestionObj();
   if (!promptObj) return;
+
+  const qId = promptObj.id || "tl-1";
+  const qNumber = promptObj.number || 1;
+  const questionTitle = promptObj.question || promptObj.prompt || "";
+  const firestoreChapId = mapEssayChapterToFirestoreId(promptObj.chapter || promptObj.chapterId);
+  const fullChapTitle = getEssayChapterFullTitle(firestoreChapId);
+
+  essayDraftsByQuestion[qId] = answerInputEl.value;
+  persistEssayDraftsForUser();
 
   if (studentText.length < 20) {
     resultBoxEl.className = "essay-ai-result-box is-visible";
-    resultBoxEl.innerHTML = "<strong style='color:var(--color-danger);'>⚠ Bài làm quá ngắn:</strong> Vui lòng trình bày lập luận triết học tối thiểu 1 đoạn văn trước khi chấm điểm AI.";
+    resultBoxEl.innerHTML =
+      "<strong style='color:var(--color-danger);'>⚠ Bài làm quá ngắn:</strong> Vui lòng trình bày lập luận triết học tối thiểu 1 đoạn văn trước khi chấm điểm AI / Rubric.";
     return;
   }
 
   if (submitBtnEl) {
     submitBtnEl.disabled = true;
-    submitBtnEl.textContent = "⏳ Gemini AI đang phân tích bài tự luận...";
+    submitBtnEl.textContent = "⏳ Đang phân tích & chấm điểm bài làm...";
   }
 
   const userApiKey = apiKeyInputEl ? apiKeyInputEl.value.trim() : "";
-  let finalScore10 = 8.5;
+  let finalScore10 = 7.5;
   let feedbackHtml = "";
 
   if (userApiKey) {
     try {
       const geminiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=" + encodeURIComponent(userApiKey);
-      const systemInstruction = "Bạn là giảng viên đại học môn Triết học Mác - Lênin. Hãy chấm điểm bài tự luận theo thang điểm 10 cho đề bài: '" + promptObj.prompt + "'. Trả về nhận xét điểm mạnh, điểm cần bổ sung theo giáo trình Bộ GD&ĐT và điểm số X/10.";
+      const refSampleSnippet = String(promptObj.sampleAnswer || "").slice(0, 2800);
+      const systemInstruction =
+        "Bạn là giảng viên đại học môn Triết học Mác - Lênin. Hãy chấm điểm bài tự luận theo thang điểm 10 cho Câu " +
+        qNumber + ": '" + questionTitle + "'.\n" +
+        (refSampleSnippet ? ("Đáp án chuẩn đối chiếu:\n" + refSampleSnippet + "\n\n") : "") +
+        "Trả về nhận xét gồm: (1) Điểm mạnh, (2) Các ý còn thiếu so với đáp án chuẩn Bộ GD&ĐT, và (3) Điểm số định dạng X/10.";
       const resp = await fetch(geminiUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1624,7 +2030,7 @@ async function evaluateEssayWithGeminiAI() {
         showFriendlyBanner("Gemini API Key không hợp lệ hoặc bị từ chối. Vui lòng kiểm tra lại.", "warning");
         if (submitBtnEl) {
           submitBtnEl.disabled = false;
-          submitBtnEl.textContent = "✨ Chấm điểm Tự luận bằng Gemini AI";
+          submitBtnEl.textContent = "✨ Chấm điểm bằng AI / Rubric";
         }
         return;
       }
@@ -1644,8 +2050,8 @@ async function evaluateEssayWithGeminiAI() {
       if (rawReply) {
         feedbackHtml =
           '<div style="display:flex;flex-direction:column;gap:0.45rem;">' +
-            '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Tự luận AI: ' +
-              finalScore10.toFixed(1) + ' / 10 (' + escapeHtml(promptObj.chapterTitle || "") + ')' +
+            '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Tự luận AI (Câu ' +
+              escapeHtml(String(qNumber)) + '): ' + finalScore10.toFixed(1) + ' / 10 (' + escapeHtml(fullChapTitle) + ')' +
             '</div>' +
             '<div><strong>Nhận xét từ Gemini AI:</strong><p style="margin-top:6px;white-space:pre-wrap;">' +
               escapeHtml(rawReply) +
@@ -1665,7 +2071,7 @@ async function evaluateEssayWithGeminiAI() {
         '</div>';
       if (submitBtnEl) {
         submitBtnEl.disabled = false;
-        submitBtnEl.textContent = "✨ Chấm điểm Tự luận bằng Gemini AI";
+        submitBtnEl.textContent = "✨ Chấm điểm bằng AI / Rubric";
       }
       return;
     }
@@ -1673,42 +2079,64 @@ async function evaluateEssayWithGeminiAI() {
 
   if (!feedbackHtml) {
     const lowerAns = studentText.toLowerCase();
-    const keywords = Array.isArray(promptObj.rubricKeywords) ? promptObj.rubricKeywords : [];
-    const matchedKeywords = keywords.filter(function (kw) {
-      return lowerAns.indexOf(kw.toLowerCase()) !== -1;
+    const normAns = normalizeSearchText(studentText);
+    const keywords = Array.isArray(promptObj.keywords)
+      ? promptObj.keywords
+      : (Array.isArray(promptObj.rubricKeywords) ? promptObj.rubricKeywords : []);
+
+    const matchedKeywords = [];
+    const missingKeywords = [];
+    keywords.forEach(function (kw) {
+      const kwLow = String(kw || "").toLowerCase();
+      const kwNorm = normalizeSearchText(kwLow);
+      if (lowerAns.indexOf(kwLow) !== -1 || (kwNorm && normAns.indexOf(kwNorm) !== -1)) {
+        matchedKeywords.push(kw);
+      } else {
+        missingKeywords.push(kw);
+      }
     });
-    const wordCount = studentText.split(/\s+/).length;
-    const baseScore = 6.5 + Math.min(2.5, matchedKeywords.length * 0.45) + (wordCount > 60 ? 0.5 : 0);
-    finalScore10 = Math.round(Math.min(9.5, baseScore) * 10) / 10;
+
+    const wordCount = studentText.split(/\s+/).filter(Boolean).length;
+    const kwRatio = keywords.length > 0 ? (matchedKeywords.length / keywords.length) : 0.6;
+    const lengthBonus = wordCount >= 180 ? 1.8 : (wordCount >= 100 ? 1.2 : (wordCount >= 50 ? 0.6 : 0));
+    const rawRubricScore = 4.2 + (kwRatio * 3.8) + lengthBonus;
+    finalScore10 = Math.round(Math.min(9.5, Math.max(4.0, rawRubricScore)) * 10) / 10;
 
     feedbackHtml =
       '<div style="display:flex;flex-direction:column;gap:0.45rem;">' +
-        '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Tự luận AI: ' + finalScore10.toFixed(1) + ' / 10 (' + escapeHtml(promptObj.chapterTitle || "") + ')</div>' +
-        '<div><strong>• Thuật ngữ triết học đã vận dụng (' + matchedKeywords.length + "/" + keywords.length + '):</strong> ' +
-          (matchedKeywords.length > 0 ? escapeHtml(matchedKeywords.join(", ")) : "Cần bổ sung thêm các thuật ngữ chuẩn trong giáo trình") +
+        '<div style="font-size:1rem;font-weight:800;color:var(--color-primary-active);">Điểm Chấm Rubric Học Thuật (Câu ' +
+          escapeHtml(String(qNumber)) + '): ' + finalScore10.toFixed(1) + ' / 10 (' + escapeHtml(fullChapTitle) + ')' +
         '</div>' +
-        '<div><strong>• Gợi ý hoàn thiện phương pháp luận:</strong> Đảm bảo phân tích đủ 3 phần: Định nghĩa khái niệm cốt lõi, Mối quan hệ biện chứng, và Ý nghĩa phương pháp luận liên hệ thực tiễn sinh viên.</div>' +
-        '<div style="color:var(--color-success);font-weight:700;">✓ Đã đồng bộ tiến độ lên đám mây — Điểm tự luận được lưu riêng trên tài khoản của bạn.</div>' +
+        '<div><strong>• Độ dài bài viết:</strong> ' + wordCount + ' từ</div>' +
+        '<div><strong>• Từ khóa triết học cốt lõi đã nêu (' + matchedKeywords.length + "/" + keywords.length + '):</strong> ' +
+          (matchedKeywords.length > 0 ? escapeHtml(matchedKeywords.join(", ")) : "Chưa xuất hiện rõ các thuật ngữ trọng tâm") +
+        '</div>' +
+        (missingKeywords.length > 0
+          ? ('<div><strong>• Khái niệm cần bổ sung thêm:</strong> ' + escapeHtml(missingKeywords.join(", ")) + '</div>')
+          : '') +
+        '<div><strong>• Gợi ý đối chiếu:</strong> Bấm nút <strong>"📖 Xem đáp án chuẩn"</strong> ngay bên cạnh để so sánh chi tiết từng luận điểm, khái niệm và ý nghĩa phương pháp luận.</div>' +
+        '<div style="color:var(--color-success);font-weight:700;">✓ Đã lưu điểm vào trường Tự luận trên tài khoản của bạn (không ghi đè điểm trắc nghiệm).</div>' +
       '</div>';
   }
 
+  essayResultsByQuestion[qId] = feedbackHtml;
   resultBoxEl.className = "essay-ai-result-box is-visible";
   resultBoxEl.innerHTML = feedbackHtml;
 
   if (submitBtnEl) {
     submitBtnEl.disabled = false;
-    submitBtnEl.textContent = "✨ Chấm điểm Tự luận bằng Gemini AI";
+    submitBtnEl.textContent = "✨ Chấm điểm bằng AI / Rubric";
   }
 
   if (activeStudentUser) {
-    const savedEssay = await saveEssayProgressToFirestore(activeStudentUser.uid, promptObj.chapterId, {
+    const savedEssay = await saveEssayProgressToFirestore(activeStudentUser.uid, firestoreChapId, {
       score10: finalScore10,
-      chapterTitle: promptObj.chapterTitle
+      chapterTitle: fullChapTitle
     });
     if (savedEssay) {
-      studentProgressMap[promptObj.chapterId] = Object.assign(
+      studentProgressMap[firestoreChapId] = Object.assign(
         {},
-        studentProgressMap[promptObj.chapterId] || {},
+        studentProgressMap[firestoreChapId] || {},
         savedEssay
       );
     }
@@ -1741,6 +2169,21 @@ async function loadDynamicCourseData(jsonPath) {
       ESSAY_PROMPTS_DATA = parsedData.essayPrompts;
     }
 
+    if (parsedData && Array.isArray(parsedData.essayQuestions)) {
+      ALL_ESSAY_QUESTIONS = parsedData.essayQuestions;
+    } else if (ESSAY_PROMPTS_DATA.length > 0) {
+      ALL_ESSAY_QUESTIONS = ESSAY_PROMPTS_DATA.map(function (ep, idx) {
+        return {
+          id: ep.id || ("tl-" + (idx + 1)),
+          number: idx + 1,
+          chapter: normalizeEssayShortChap(ep.chapterId),
+          question: ep.prompt || "",
+          sampleAnswer: "",
+          keywords: Array.isArray(ep.rubricKeywords) ? ep.rubricKeywords : []
+        };
+      });
+    }
+
     if (parsedData && Array.isArray(parsedData.flashcards)) {
       ALL_FLASHCARDS = parsedData.flashcards;
     }
@@ -1757,12 +2200,14 @@ async function loadDynamicCourseData(jsonPath) {
   }
   updateQuizFilterButtonsCount();
   applyQuizChapterFilter(currentQuizChapterFilter);
+  updateEssayFilterButtonsCount();
+  applyEssayFilterAndSearch(true);
   renderLearningJourneyView();
 }
 
 
 /* ============================================================================
-   CHUYỂN ĐỔI 3 CHẾ ĐỘ TRONG MỤC 3 ("PHÒNG LUYỆN TẬP")
+   CHUYỂN ĐỔI 4 CHẾ ĐỘ TRONG MỤC 3 ("PHÒNG LUYỆN TẬP")
    ============================================================================ */
 
 function switchPracticeMode(targetPaneId) {
@@ -1776,7 +2221,9 @@ function switchPracticeMode(targetPaneId) {
     pane.classList.toggle("is-active", pane.id === targetPaneId);
   });
 
-  if (targetPaneId === "practice-pane-flashcards") {
+  if (targetPaneId === "practice-pane-essay") {
+    applyEssayFilterAndSearch(true);
+  } else if (targetPaneId === "practice-pane-flashcards") {
     rebuildFlashcardsDeck(false);
   }
 }
@@ -2787,6 +3234,21 @@ function buildGlobalSearchIndex() {
     };
   });
 
+  const essayEntries = (ALL_ESSAY_QUESTIONS || []).map(function (eq) {
+    const combined = [
+      "câu " + (eq.number || ""),
+      eq.id || "",
+      eq.question || "",
+      Array.isArray(eq.keywords) ? eq.keywords.join(" ") : "",
+      getEssayChapterShortLabel(eq.chapter)
+    ].join(" ");
+    return {
+      item: eq,
+      lowerText: combined.toLowerCase(),
+      normText: normalizeSearchText(combined)
+    };
+  });
+
   const flashcardEntries = (ALL_FLASHCARDS || []).map(function (fc) {
     const combined = [
       fc.front || "",
@@ -2804,6 +3266,7 @@ function buildGlobalSearchIndex() {
   SEARCH_INDEX = {
     lessons: lessonEntries,
     questions: questionEntries,
+    essays: essayEntries,
     flashcards: flashcardEntries
   };
 }
@@ -2836,11 +3299,16 @@ function performGlobalInstantSearch(rawQuery) {
     );
   }
 
-  const matchedLessons = SEARCH_INDEX.lessons.filter(matchesIndexEntry).slice(0, 5);
-  const matchedQuestions = SEARCH_INDEX.questions.filter(matchesIndexEntry).slice(0, 5);
-  const matchedFlashcards = SEARCH_INDEX.flashcards.filter(matchesIndexEntry).slice(0, 5);
+  const matchedLessons = SEARCH_INDEX.lessons.filter(matchesIndexEntry).slice(0, 4);
+  const matchedQuestions = SEARCH_INDEX.questions.filter(matchesIndexEntry).slice(0, 4);
+  const matchedEssays = (SEARCH_INDEX.essays || []).filter(matchesIndexEntry).slice(0, 4);
+  const matchedFlashcards = SEARCH_INDEX.flashcards.filter(matchesIndexEntry).slice(0, 4);
 
-  const totalMatches = matchedLessons.length + matchedQuestions.length + matchedFlashcards.length;
+  const totalMatches =
+    matchedLessons.length +
+    matchedQuestions.length +
+    matchedEssays.length +
+    matchedFlashcards.length;
   if (totalMatches === 0) {
     dropdownEl.innerHTML =
       '<div class="search-empty-msg">Không tìm thấy khái niệm, chuyên đề hay câu hỏi nào khớp với "<strong>' +
@@ -2876,6 +3344,20 @@ function performGlobalInstantSearch(rawQuery) {
         '<button type="button" class="search-result-item" data-search-type="question" data-search-id="' + escapeHtml(q.id || "") + '">' +
           '<span class="search-result-title">' + escapeHtml(q.question || "") + '</span>' +
           '<span class="search-result-sub">' + escapeHtml(q.chapter || "") + ' • ' + escapeHtml(q.topic || "") + '</span>' +
+        '</button>'
+      );
+    });
+  }
+
+  if (matchedEssays.length > 0) {
+    htmlParts.push('<div class="search-group-header">✍️ Ngân hàng câu hỏi tự luận (' + matchedEssays.length + ')</div>');
+    matchedEssays.forEach(function (entry) {
+      const eq = entry.item || {};
+      const chapLabel = getEssayChapterShortLabel(eq.chapter);
+      htmlParts.push(
+        '<button type="button" class="search-result-item" data-search-type="essay" data-search-id="' + escapeHtml(eq.id || "") + '">' +
+          '<span class="search-result-title">Câu ' + escapeHtml(String(eq.number || "")) + ': ' + escapeHtml(eq.question || "") + '</span>' +
+          '<span class="search-result-sub">' + escapeHtml(chapLabel) + ' • Từ khóa: ' + escapeHtml((eq.keywords || []).slice(0, 4).join(", ")) + '</span>' +
         '</button>'
       );
     });
@@ -2925,6 +3407,18 @@ function handleGlobalSearchResultSelect(type, itemId) {
         }, 2200);
       }
     }, 80);
+    return;
+  }
+
+  if (type === "essay") {
+    switchDashboardView("view-practice");
+    essayChapterFilter = "all";
+    essaySearchQuery = "";
+    const essaySearchEl = document.getElementById("essay-search-input");
+    if (essaySearchEl) essaySearchEl.value = "";
+    switchPracticeMode("practice-pane-essay");
+    applyEssayFilterAndSearch(true);
+    selectEssayQuestion(itemId, { scrollSidebarItem: true });
     return;
   }
 
@@ -3436,21 +3930,127 @@ function bindUIEventListeners() {
     });
   });
 
+  // 8A. Sự kiện Tab 2 Phòng luyện tập: Ngân hàng 66 câu Tự luận & Đáp án chuẩn
+  document.querySelectorAll(".essay-filter-chap-btn").forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      essayChapterFilter = btn.getAttribute("data-essay-chapter") || "all";
+      applyEssayFilterAndSearch(false);
+    });
+  });
+
+  const essaySearchInput = document.getElementById("essay-search-input");
+  const essaySearchClearBtn = document.getElementById("essay-search-clear-btn");
+  const essayResetFilterBtn = document.getElementById("essay-reset-filter-btn");
+  const essaySidebarListEl = document.getElementById("essay-questions-sidebar-list");
   const essayPromptSelect = document.getElementById("essay-prompt-select");
-  const essayPromptTextEl = document.getElementById("essay-active-prompt-text");
-  if (essayPromptSelect && essayPromptTextEl) {
-    essayPromptSelect.addEventListener("change", function () {
-      const found = ESSAY_PROMPTS_DATA.find(function (p) { return p.id === essayPromptSelect.value; });
-      if (found) essayPromptTextEl.textContent = found.prompt;
+  const essayPrevBtn = document.getElementById("essay-prev-btn");
+  const essayNextBtn = document.getElementById("essay-next-btn");
+  const essayAnswerTextarea = document.getElementById("essay-student-answer");
+  const toggleSampleBtn = document.getElementById("toggle-sample-answer-btn");
+  const closeSampleBtn = document.getElementById("close-sample-answer-btn");
+  const gradeEssayBtn = document.getElementById("grade-essay-ai-btn");
+
+  const debouncedEssaySearch = debounce(function () {
+    applyEssayFilterAndSearch(true);
+  }, 100);
+
+  if (essaySearchInput) {
+    essaySearchInput.addEventListener("input", function () {
+      essaySearchQuery = essaySearchInput.value;
+      if (essaySearchClearBtn) {
+        essaySearchClearBtn.classList.toggle("is-visible", essaySearchQuery.trim().length > 0);
+      }
+      debouncedEssaySearch();
+    });
+    essaySearchInput.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && essaySearchInput.value.length > 0) {
+        essaySearchInput.value = "";
+        essaySearchQuery = "";
+        applyEssayFilterAndSearch(true);
+      }
     });
   }
 
-  const gradeEssayBtn = document.getElementById("grade-essay-ai-btn");
+  if (essaySearchClearBtn && essaySearchInput) {
+    essaySearchClearBtn.addEventListener("click", function () {
+      essaySearchInput.value = "";
+      essaySearchQuery = "";
+      applyEssayFilterAndSearch(true);
+      essaySearchInput.focus();
+    });
+  }
+
+  if (essayResetFilterBtn) {
+    essayResetFilterBtn.addEventListener("click", function () {
+      essayChapterFilter = "all";
+      essaySearchQuery = "";
+      if (essaySearchInput) essaySearchInput.value = "";
+      applyEssayFilterAndSearch(false);
+    });
+  }
+
+  if (essaySidebarListEl) {
+    essaySidebarListEl.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-essay-select-id]");
+      if (!btn) return;
+      selectEssayQuestion(btn.getAttribute("data-essay-select-id"), { scrollSidebarItem: false });
+    });
+  }
+
+  if (essayPromptSelect) {
+    essayPromptSelect.addEventListener("change", function () {
+      selectEssayQuestion(essayPromptSelect.value, { scrollSidebarItem: true });
+    });
+  }
+
+  if (essayPrevBtn) {
+    essayPrevBtn.addEventListener("click", function () {
+      const idx = essayFilteredList.findIndex(function (x) { return x.id === activeEssayQuestionId; });
+      if (idx > 0) {
+        selectEssayQuestion(essayFilteredList[idx - 1].id, { scrollSidebarItem: true });
+      }
+    });
+  }
+
+  if (essayNextBtn) {
+    essayNextBtn.addEventListener("click", function () {
+      const idx = essayFilteredList.findIndex(function (x) { return x.id === activeEssayQuestionId; });
+      if (idx !== -1 && idx < essayFilteredList.length - 1) {
+        selectEssayQuestion(essayFilteredList[idx + 1].id, { scrollSidebarItem: true });
+      }
+    });
+  }
+
+  const debouncedPersistEssayDraft = debounce(function () {
+    persistEssayDraftsForUser();
+  }, 250);
+
+  if (essayAnswerTextarea) {
+    essayAnswerTextarea.addEventListener("input", function () {
+      if (activeEssayQuestionId) {
+        essayDraftsByQuestion[activeEssayQuestionId] = essayAnswerTextarea.value;
+        debouncedPersistEssayDraft();
+      }
+    });
+  }
+
+  if (toggleSampleBtn) {
+    toggleSampleBtn.addEventListener("click", function () {
+      setSampleAnswerVisibility(!isSampleAnswerVisible);
+    });
+  }
+
+  if (closeSampleBtn) {
+    closeSampleBtn.addEventListener("click", function () {
+      setSampleAnswerVisibility(false);
+    });
+  }
+
   if (gradeEssayBtn) {
     gradeEssayBtn.addEventListener("click", evaluateEssayWithGeminiAI);
   }
 
-  // 8B. Thanh chuyển đổi 3 chế độ trong Phòng luyện tập
+  // 8B. Thanh chuyển đổi 4 chế độ trong Phòng luyện tập
   document.querySelectorAll(".practice-mode-tab-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
       const targetPane = btn.getAttribute("data-practice-mode");
@@ -3744,6 +4344,7 @@ document.addEventListener("DOMContentLoaded", function () {
     isInitialLessonBootstrap = true;
     syncStudentIdentityUI(user);
     loadQuizSessionForUser(user.uid);
+    loadEssayDraftsForUser(user.uid);
 
     // Tải song song dữ liệu môn học từ ./data.json và các trạng thái tự học cá nhân
     await Promise.all([
@@ -3760,6 +4361,8 @@ document.addEventListener("DOMContentLoaded", function () {
     loadMockExamHistoryFromFirestore();
     updateQuizFilterButtonsCount();
     applyQuizChapterFilter(currentQuizChapterFilter);
+    updateEssayFilterButtonsCount();
+    applyEssayFilterAndSearch(true);
 
     // Giữ isInitialLessonBootstrap = true khi nạp bài mặc định để KHÔNG ghi đè mất lastReadingState
     if (currentLessonId) {

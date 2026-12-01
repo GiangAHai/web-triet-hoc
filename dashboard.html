@@ -400,53 +400,67 @@
             </div>
           </section>
 
-          <!-- VIEW 3: TAB "PHÒNG LUYỆN TẬP" (3 CHẾ ĐỘ: LUYỆN TỪNG CÂU, THI THỬ 45 PHÚT, FLASHCARDS 3D) -->
+          <!-- VIEW 3: TAB "PHÒNG LUYỆN TẬP" (4 CHẾ ĐỘ: TRẮC NGHIỆM, TỰ LUẬN 66 CÂU, THI THỬ 45 PHÚT, FLASHCARDS 3D) -->
           <section id="view-practice" class="dashboard-view-section" aria-label="Phòng luyện tập">
             <div id="luyen-tap">
 
-              <!-- Thanh chuyển đổi 3 chế độ ở đầu khu vực luyện tập -->
+              <!-- Thanh chuyển đổi 4 chế độ ngang hàng ở đầu khu vực luyện tập -->
               <div class="practice-modes-tabs" role="tablist" aria-label="Chuyển đổi chế độ luyện tập">
                 <button
                   type="button"
                   class="practice-mode-tab-btn active"
                   role="tab"
                   aria-selected="true"
+                  aria-controls="practice-pane-single"
                   data-practice-mode="practice-pane-single"
                   id="mode-btn-single"
                 >
-                  📝 1. Luyện tập từng câu
+                  📝 1. Luyện tập trắc nghiệm
                 </button>
                 <button
                   type="button"
                   class="practice-mode-tab-btn"
                   role="tab"
                   aria-selected="false"
+                  aria-controls="practice-pane-essay"
+                  data-practice-mode="practice-pane-essay"
+                  id="mode-btn-essay"
+                >
+                  ✍️ 2. Luyện tập tự luận
+                </button>
+                <button
+                  type="button"
+                  class="practice-mode-tab-btn"
+                  role="tab"
+                  aria-selected="false"
+                  aria-controls="practice-pane-exam"
                   data-practice-mode="practice-pane-exam"
                   id="mode-btn-exam"
                 >
-                  ⏱️ 2. Thi thử tổng hợp (45 phút)
+                  ⏱️ 3. Thi thử tổng hợp (45 phút)
                 </button>
                 <button
                   type="button"
                   class="practice-mode-tab-btn"
                   role="tab"
                   aria-selected="false"
+                  aria-controls="practice-pane-flashcards"
                   data-practice-mode="practice-pane-flashcards"
                   id="mode-btn-flashcards"
                 >
-                  🃏 3. Thẻ ghi nhớ (Flashcards)
+                  🃏 4. Thẻ ghi nhớ (Flashcards)
                 </button>
               </div>
 
               <!-- ============================================================
-                   CHẾ ĐỘ 1: LUYỆN TẬP TỪNG CÂU & TỰ LUẬN GEMINI AI
+                   TAB 1: LUYỆN TẬP TRẮC NGHIỆM (42 CÂU THEO CHƯƠNG & CÂU SAI)
                    ============================================================ -->
               <div id="practice-pane-single" class="practice-mode-pane is-active" role="tabpanel" aria-labelledby="mode-btn-single">
                 <div class="quiz-scoreboard-banner">
                   <div>
-                    <span class="academic-badge" style="background:rgba(255,255,255,0.2);color:#fff;">Phòng Luyện Tập • Trắc nghiệm &amp; Tự luận AI</span>
-                    <h2 style="font-size:1.35rem;font-weight:800;margin:0.3rem 0;">Luyện tập Tư duy Triết học Mác - Lênin</h2>
-                    <p style="font-size:0.86rem;opacity:0.9;">Ngay khi ấn <strong>"Kiểm tra"</strong> trắc nghiệm hoặc chấm xong tự luận, kết quả sẽ được lưu tự động vào tài khoản học tập của bạn.</p>
+                    <span class="academic-badge" style="background:rgba(255,255,255,0.2);color:#fff;">Phòng Luyện Tập • Ngân hàng Trắc nghiệm 3 Chương</span>
+                    <h2 style="font-size:1.35rem;font-weight:800;margin:0.3rem 0;">Luyện tập Trắc nghiệm Tư duy Triết học Mác - Lênin</h2>
+                    <p style="font-size:0.86rem;opacity:0.9;">Ngay khi ấn <strong>"Kiểm tra"</strong> từng câu trắc nghiệm, kết quả sẽ được lưu tự động vào tài khoản học tập của bạn.</p>
                   </div>
 
                   <div class="quiz-stats-pills">
@@ -478,45 +492,177 @@
                 </div>
 
                 <div class="quiz-questions-list" id="quiz-questions-container" aria-live="polite"></div>
+              </div>
 
-                <!-- Khung Chấm điểm Tự luận bằng Gemini API -->
-                <div class="essay-ai-card">
-                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;margin-bottom:0.75rem;">
-                    <div>
-                      <span class="academic-badge">Tự luận Tư duy • Gemini AI Evaluator</span>
-                      <h3 style="font-size:1.12rem;font-weight:800;margin-top:0.25rem;">Chấm điểm &amp; Nhận xét Tự luận bằng Gemini AI</h3>
+              <!-- ============================================================
+                   TAB 2: LUYỆN TẬP TỰ LUẬN (NGÂN HÀNG 66 CÂU & ĐÁP ÁN CHUẨN + GEMINI AI / RUBRIC)
+                   ============================================================ -->
+              <div id="practice-pane-essay" class="practice-mode-pane" role="tabpanel" aria-labelledby="mode-btn-essay">
+                <div class="quiz-scoreboard-banner essay-scoreboard-banner">
+                  <div>
+                    <span class="academic-badge" style="background:rgba(255,255,255,0.2);color:#fff;">Ngân Hàng Tự Luận • 66 Câu Hỏi &amp; Đáp Án Chuẩn</span>
+                    <h2 style="font-size:1.35rem;font-weight:800;margin:0.3rem 0;">Luyện tập Tự luận &amp; Chấm điểm bằng AI / Rubric</h2>
+                    <p style="font-size:0.86rem;opacity:0.9;">Lựa chọn câu hỏi theo từng chương, tự trình bày lập luận để chấm điểm AI/Rubric hoặc đối chiếu trực tiếp với đáp án chuẩn.</p>
+                  </div>
+
+                  <div class="quiz-stats-pills">
+                    <div class="quiz-stat-box">
+                      <span class="quiz-stat-label">Tổng ngân hàng</span>
+                      <span class="quiz-stat-number" id="essay-stat-total">66 câu</span>
                     </div>
-                    <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap;">
-                      <label for="essay-prompt-select" style="font-size:0.8rem;font-weight:700;">Chọn đề chương:</label>
-                      <select id="essay-prompt-select" style="padding:0.4rem 0.7rem;border-radius:8px;border:1px solid var(--border-strong);font-size:0.84rem;font-weight:600;">
-                        <option value="essay_ch1">Đề Chương 1 (Vấn đề cơ bản của Triết học)</option>
-                        <option value="essay_ch2" selected>Đề Chương 2 (Vật chất - Ý thức &amp; Quy luật Lượng - Chất)</option>
-                        <option value="essay_ch3">Đề Chương 3 (Hình thái Kinh tế - Xã hội)</option>
-                      </select>
+                    <div class="quiz-stat-box">
+                      <span class="quiz-stat-label">Đang lọc hiển thị</span>
+                      <span class="quiz-stat-number" id="essay-stat-filtered">66 câu</span>
+                    </div>
+                    <div class="quiz-stat-box">
+                      <span class="quiz-stat-label">Câu đang chọn</span>
+                      <span class="quiz-stat-number" id="essay-stat-active-num">Câu 01</span>
                     </div>
                   </div>
+                </div>
 
-                  <div style="padding:0.85rem 1rem;background:#F8FAFC;border-left:4px solid var(--color-primary-active);border-radius:8px;font-size:0.9rem;font-weight:600;margin-bottom:0.75rem;" id="essay-active-prompt-text">
-                    Phân tích mối quan hệ biện chứng giữa vật chất và ý thức (hoặc Quy luật Lượng - Chất) và rút ra ý nghĩa phương pháp luận đối với việc học tập, rèn luyện kỹ năng chuyên môn của sinh viên hiện nay.
+                <!-- 1. Thanh lọc chương, tìm kiếm nhanh & nút mở/tải PDF gốc -->
+                <div class="essay-toolbar-card">
+                  <div class="essay-toolbar-top-row">
+                    <div class="essay-chap-filter-group" role="group" aria-label="Lọc câu hỏi tự luận theo chương">
+                      <button type="button" class="btn btn-primary btn-sm essay-filter-chap-btn" data-essay-chapter="all" id="essay-chap-btn-all">Tất cả (66 câu)</button>
+                      <button type="button" class="btn btn-secondary btn-sm essay-filter-chap-btn" data-essay-chapter="ch1" id="essay-chap-btn-ch1">Chương 1 (8 câu)</button>
+                      <button type="button" class="btn btn-secondary btn-sm essay-filter-chap-btn" data-essay-chapter="ch2" id="essay-chap-btn-ch2">Chương 2 (26 câu)</button>
+                      <button type="button" class="btn btn-secondary btn-sm essay-filter-chap-btn" data-essay-chapter="ch3" id="essay-chap-btn-ch3">Chương 3 (32 câu)</button>
+                    </div>
+
+                    <a
+                      href="./assets/exams/ngan-hang-66-cau-tu-luan.pdf"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      class="btn btn-secondary btn-sm essay-pdf-download-btn"
+                      id="open-essay-bank-pdf-btn"
+                    >
+                      📄 Mở / Tải PDF gốc (66 câu) ↗
+                    </a>
                   </div>
 
-                  <div style="display:flex;gap:0.65rem;align-items:center;flex-wrap:wrap;margin-bottom:0.4rem;">
-                    <input type="password" id="gemini-api-key-input" placeholder="Nhập Gemini API Key (Tùy chọn - Để trống sẽ chấm bằng Rubric học thuật tích hợp)" style="flex:1;min-width:240px;padding:0.45rem 0.75rem;border-radius:8px;border:1px solid var(--border-color);font-size:0.82rem;" />
+                  <div class="essay-search-row">
+                    <div class="essay-search-input-wrap">
+                      <svg class="essay-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                      </svg>
+                      <input
+                        type="text"
+                        id="essay-search-input"
+                        class="essay-search-input"
+                        placeholder="Tìm nhanh theo số câu hoặc từ khóa (ví dụ: &quot;Câu 15&quot;, &quot;vật chất&quot;, &quot;lượng - chất&quot;)..."
+                        autocomplete="off"
+                        aria-label="Tìm kiếm câu hỏi tự luận theo số câu hoặc từ khóa"
+                      />
+                      <button type="button" class="essay-search-clear-btn" id="essay-search-clear-btn" aria-label="Xóa từ khóa tìm kiếm">✕</button>
+                    </div>
+                    <span class="essay-search-meta" id="essay-search-result-meta">Hiển thị 66 / 66 câu hỏi</span>
                   </div>
+                </div>
 
-                  <textarea id="essay-student-answer" class="essay-textarea" placeholder="Nhập bài phân tích tự luận của bạn tại đây (nêu rõ khái niệm, mối quan hệ biện chứng và ý nghĩa phương pháp luận)..."></textarea>
+                <!-- Trạng thái rỗng khi không có câu hỏi tự luận nào khớp từ khóa -->
+                <div id="essay-empty-state" class="quiz-empty-state-card" style="display:none;">
+                  <div class="quiz-empty-state-icon" aria-hidden="true">🔎</div>
+                  <h3 style="font-size:1.05rem;font-weight:700;color:var(--text-main);margin-bottom:0.35rem;">
+                    Không tìm thấy câu hỏi tự luận phù hợp
+                  </h3>
+                  <p style="font-size:0.86rem;margin-bottom:1rem;">Thử nhập từ khóa khác (ví dụ: "Câu 9", "ý thức", "giai cấp") hoặc đặt lại bộ lọc về Tất cả.</p>
+                  <button type="button" class="btn btn-secondary btn-sm" id="essay-reset-filter-btn">Đặt lại bộ lọc (66 câu)</button>
+                </div>
 
-                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:0.75rem;">
-                    <span style="font-size:0.8rem;color:var(--text-muted);">Điểm tự luận sau khi chấm sẽ được lưu tự động vào tài khoản học tập của bạn.</span>
-                    <button type="button" class="btn btn-primary" id="grade-essay-ai-btn">✨ Chấm điểm Tự luận bằng Gemini AI</button>
+                <!-- 2. Khu vực làm bài & Đối chiếu đáp án (Danh sách thu gọn bên trái + Khung làm bài bên phải) -->
+                <div class="essay-workspace-layout" id="essay-workspace-layout">
+                  <aside class="essay-sidebar-list-card" aria-label="Danh sách câu hỏi tự luận">
+                    <div class="essay-sidebar-header">
+                      <span class="essay-sidebar-title">Danh mục câu hỏi</span>
+                      <span class="academic-badge" id="essay-list-count-badge">66 câu</span>
+                    </div>
+                    <div class="essay-sidebar-items" id="essay-questions-sidebar-list" role="listbox" aria-label="Chọn câu hỏi tự luận"></div>
+                  </aside>
+
+                  <div class="essay-main-detail-card">
+                    <!-- Thanh điều hướng nhanh câu hỏi -->
+                    <div class="essay-question-nav-bar">
+                      <button type="button" class="btn btn-secondary btn-sm" id="essay-prev-btn">← Câu trước</button>
+
+                      <div class="essay-select-wrap">
+                        <label for="essay-prompt-select" class="sr-only-label">Chọn nhanh câu hỏi tự luận</label>
+                        <select id="essay-prompt-select" class="essay-question-select" aria-label="Chọn nhanh câu hỏi tự luận"></select>
+                      </div>
+
+                      <button type="button" class="btn btn-secondary btn-sm" id="essay-next-btn">Câu tiếp theo →</button>
+                    </div>
+
+                    <!-- Thẻ hiển thị đề bài -->
+                    <div class="essay-prompt-box">
+                      <div class="essay-prompt-meta-row">
+                        <span class="academic-badge" id="essay-active-chapter-badge">Câu 01 • Chương 1</span>
+                        <span class="essay-position-indicator" id="essay-position-indicator">1 / 66</span>
+                      </div>
+                      <h3 class="essay-prompt-heading" id="essay-active-prompt-text">Đang tải câu hỏi tự luận...</h3>
+                      <div class="essay-keywords-row" id="essay-active-keywords-row"></div>
+                    </div>
+
+                    <!-- Khung nhập API Key tùy chọn & Bài làm sinh viên -->
+                    <div class="essay-api-key-row">
+                      <label for="gemini-api-key-input" class="essay-field-label">Gemini API Key (Tùy chọn):</label>
+                      <input
+                        type="password"
+                        id="gemini-api-key-input"
+                        class="essay-api-key-input"
+                        placeholder="Để trống sẽ tự động chấm bằng Rubric từ khóa &amp; cấu trúc học thuật tích hợp"
+                      />
+                    </div>
+
+                    <label for="essay-student-answer" class="essay-field-label" style="display:block;margin-top:0.5rem;">Bài làm tự luận của bạn:</label>
+                    <textarea
+                      id="essay-student-answer"
+                      class="essay-textarea"
+                      placeholder="Trình bày bài phân tích tự luận của bạn tại đây (nêu khái niệm, phân tích luận điểm biện chứng và rút ra ý nghĩa phương pháp luận / liên hệ thực tiễn)..."
+                    ></textarea>
+
+                    <!-- Thanh công cụ Chấm điểm AI/Rubric & Xem/Ẩn đáp án chuẩn -->
+                    <div class="essay-actions-bar">
+                      <span class="essay-save-hint">✓ Điểm tự luận lưu riêng trên tài khoản học tập (không ghi đè điểm trắc nghiệm).</span>
+
+                      <div class="essay-action-buttons">
+                        <button
+                          type="button"
+                          class="btn btn-secondary"
+                          id="toggle-sample-answer-btn"
+                          aria-expanded="false"
+                          aria-controls="essay-sample-answer-box"
+                        >
+                          📖 Xem đáp án chuẩn
+                        </button>
+                        <button type="button" class="btn btn-primary" id="grade-essay-ai-btn">
+                          ✨ Chấm điểm bằng AI / Rubric
+                        </button>
+                      </div>
+                    </div>
+
+                    <!-- Kết quả chấm điểm AI / Rubric -->
+                    <div class="essay-ai-result-box" id="essay-ai-result-box" aria-live="polite"></div>
+
+                    <!-- Khung trình bày Đáp án chuẩn từ ngân hàng 66 câu -->
+                    <div class="essay-sample-answer-box" id="essay-sample-answer-box" aria-live="polite">
+                      <div class="essay-sample-header">
+                        <div>
+                          <span class="academic-badge" style="background:#FEF3C7;color:#92400E;">Đáp án chuẩn Giáo trình &amp; Đề cương 66 câu</span>
+                          <h4 class="essay-sample-title" id="essay-sample-title">Hướng dẫn trả lời chi tiết</h4>
+                        </div>
+                        <button type="button" class="btn btn-secondary btn-sm" id="close-sample-answer-btn">Ẩn đáp án ✕</button>
+                      </div>
+                      <div class="essay-sample-content" id="essay-sample-answer-content"></div>
+                    </div>
                   </div>
-
-                  <div class="essay-ai-result-box" id="essay-ai-result-box" aria-live="polite"></div>
                 </div>
               </div>
 
               <!-- ============================================================
-                   CHẾ ĐỘ 2: THI THỬ TỔNG HỢP CÓ BẤM GIỜ (MOCK EXAM 45 PHÚT)
+                   TAB 3: THI THỬ TỔNG HỢP CÓ BẤM GIỜ (MOCK EXAM 45 PHÚT)
                    ============================================================ -->
               <div id="practice-pane-exam" class="practice-mode-pane" role="tabpanel" aria-labelledby="mode-btn-exam">
                 <!-- Màn hình 2A: Chọn cấu hình & Bắt đầu thi -->
@@ -612,7 +758,7 @@
               </div>
 
               <!-- ============================================================
-                   CHẾ ĐỘ 3: THẺ GHI NHỚ NHANH (FLASHCARDS 3D)
+                   TAB 4: THẺ GHI NHỚ NHANH (FLASHCARDS 3D)
                    ============================================================ -->
               <div id="practice-pane-flashcards" class="practice-mode-pane" role="tabpanel" aria-labelledby="mode-btn-flashcards">
                 <div class="flashcards-toolbar-card">
