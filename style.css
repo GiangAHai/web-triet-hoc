@@ -735,8 +735,8 @@ ul {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 0.5rem;
-  padding: 0.45rem;
+  gap: 0.6rem;
+  padding: 0.5rem 0.65rem;
   background-color: #FFFFFF;
   border: 1px solid var(--border-color);
   border-radius: 12px;
@@ -754,9 +754,9 @@ ul {
 .tab-trigger-btn {
   display: inline-flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.6rem 1.15rem;
-  font-size: 0.88rem;
+  gap: 0.45rem;
+  padding: 0.55rem 0.95rem;
+  font-size: 0.85rem;
   font-weight: 600;
   color: var(--text-secondary);
   border-radius: var(--radius-sm);
@@ -773,6 +773,47 @@ ul {
   background-color: var(--bg-active-nav);
   color: var(--color-primary-active);
   font-weight: 700;
+  box-shadow: var(--shadow-xs);
+}
+
+.tab-trigger-btn[data-pdf-source="book"].active {
+  background-color: var(--color-gold-soft);
+  color: #92400E;
+}
+
+.material-tabs-meta {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.15rem 0.35rem;
+  margin-left: auto;
+}
+
+.material-pages-meta-text {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+@media (max-width: 768px) {
+  .material-tabs-left {
+    width: 100%;
+  }
+  .tab-trigger-btn {
+    flex: 1 1 calc(50% - 0.4rem);
+    justify-content: center;
+    font-size: 0.8rem;
+    padding: 0.5rem 0.65rem;
+    white-space: normal;
+    text-align: center;
+  }
+  .material-tabs-meta {
+    width: 100%;
+    margin-left: 0;
+    padding-top: 0.35rem;
+    border-top: 1px dashed var(--border-color);
+  }
 }
 
 .tab-panel {
@@ -980,7 +1021,7 @@ ul {
   max-height: calc(100vh - 100px);
 }
 
-/* Thanh điều khiển Slide (Toolbar #EEF2FF, bo góc mềm mại) */
+/* Thanh điều khiển PDF đa nguồn (Slide #EEF2FF / Giáo trình #FFFBEB) */
 .slide-viewer-toolbar {
   background-color: #EEF2FF;
   border: 1px solid #E0E7FF;
@@ -991,6 +1032,18 @@ ul {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 0.75rem;
+}
+
+.native-slide-viewer-card[data-pdf-source="book"]:not(:fullscreen) .slide-viewer-toolbar {
+  background-color: #FFFBEB;
+  border-color: #FDE68A;
+}
+
+.native-slide-viewer-card[data-pdf-source="book"]:not(:fullscreen) .slide-file-badge,
+.native-slide-viewer-card[data-pdf-source="book"]:not(:fullscreen) .slide-page-counter-box,
+.native-slide-viewer-card[data-pdf-source="book"]:not(:fullscreen) .slide-zoom-pill {
+  border-color: #FCD34D;
+  color: #78350F;
 }
 
 .slide-toolbar-left,

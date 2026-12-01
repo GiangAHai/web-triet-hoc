@@ -256,7 +256,7 @@
                 </div>
               </div>
 
-              <!-- Cấu trúc 2 Tab bên dưới thanh điều hướng -->
+              <!-- Cấu trúc 3 Tab học liệu ngang hàng bên dưới thanh điều hướng -->
               <div class="study-main-panel">
                 <div class="material-tabs-bar" role="tablist" aria-label="Chuyển đổi nguồn học liệu">
                   <div class="material-tabs-left">
@@ -268,6 +268,7 @@
                       aria-selected="true"
                       aria-controls="tab-panel-summary"
                       data-tab-target="tab-panel-summary"
+                      data-material-mode="summary"
                     >
                       📖 Tóm tắt lý thuyết (Chữ trực tiếp)
                     </button>
@@ -276,18 +277,34 @@
                       type="button"
                       class="tab-trigger-btn"
                       role="tab"
-                      id="tab-btn-pdf"
+                      id="tab-btn-slide"
                       aria-selected="false"
                       aria-controls="tab-panel-pdf"
                       data-tab-target="tab-panel-pdf"
+                      data-material-mode="slide"
+                      data-pdf-source="slide"
+                    >
+                      🖥️ Slide bài giảng (PDF)
+                    </button>
+
+                    <button
+                      type="button"
+                      class="tab-trigger-btn"
+                      role="tab"
+                      id="tab-btn-book"
+                      aria-selected="false"
+                      aria-controls="tab-panel-pdf"
+                      data-tab-target="tab-panel-pdf"
+                      data-material-mode="book"
+                      data-pdf-source="book"
                     >
                       📕 Giáo trình chuẩn Bộ GD&amp;ĐT (PDF)
                     </button>
                   </div>
 
-                  <div style="display:flex;align-items:center;gap:0.5rem;">
+                  <div class="material-tabs-meta">
                     <span class="academic-badge" id="active-lesson-chapter-badge">Chương 1 • Mục I</span>
-                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;" id="active-lesson-pages-meta">Slide bài giảng</span>
+                    <span class="material-pages-meta-text" id="active-lesson-pages-meta">Slide bài giảng: Trang 6 – 28 / 388</span>
                   </div>
                 </div>
 
@@ -296,10 +313,10 @@
                   <div id="summary-reader" class="summary-article" aria-live="polite"></div>
                 </div>
 
-                <!-- TAB 2: NATIVE WEB SLIDE VIEWER (MOZILLA PDF.JS 3.11.174 TRÊN <canvas>) -->
-                <div class="tab-panel" id="tab-panel-pdf" role="tabpanel" aria-labelledby="tab-btn-pdf">
-                  <div class="native-slide-viewer-card" id="native-slide-viewer-container">
-                    <div class="slide-viewer-toolbar" role="toolbar" aria-label="Điều khiển trình chiếu Slide">
+                <!-- TAB 2 & TAB 3: NATIVE MULTI-SOURCE PDF VIEWER (SLIDE BÀI GIẢNG & GIÁO TRÌNH BỘ GD&ĐT) -->
+                <div class="tab-panel" id="tab-panel-pdf" role="tabpanel" aria-labelledby="tab-btn-slide">
+                  <div class="native-slide-viewer-card" id="native-slide-viewer-container" data-pdf-source="slide">
+                    <div class="slide-viewer-toolbar" role="toolbar" aria-label="Điều khiển trình đọc tài liệu PDF">
                       <div class="slide-toolbar-left">
                         <span class="slide-file-badge">
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline></svg>
@@ -310,7 +327,7 @@
 
                       <div class="slide-toolbar-center">
                         <button type="button" class="btn btn-secondary btn-sm" id="pdf-prev-page-btn">
-                          ← Slide trước
+                          ← Trang trước
                         </button>
 
                         <div class="slide-page-counter-box">
@@ -322,18 +339,18 @@
                             min="1"
                             max="388"
                             value="6"
-                            aria-label="Nhập số trang slide để nhảy nhanh"
+                            aria-label="Nhập số trang PDF để nhảy nhanh"
                           />
                           <span>/ <strong id="pdf-total-pages">388</strong></span>
                         </div>
 
                         <button type="button" class="btn btn-secondary btn-sm" id="pdf-next-page-btn">
-                          Slide tiếp →
+                          Trang tiếp →
                         </button>
                       </div>
 
                       <div class="slide-toolbar-right">
-                        <div class="slide-zoom-pill" aria-label="Thu phóng slide">
+                        <div class="slide-zoom-pill" aria-label="Thu phóng tài liệu PDF">
                           <button type="button" class="slide-zoom-btn" id="pdf-zoom-out-btn" title="Thu nhỏ (-)" aria-label="Thu nhỏ">−</button>
                           <span class="slide-zoom-level" id="pdf-zoom-level-text">100%</span>
                           <button type="button" class="slide-zoom-btn" id="pdf-zoom-in-btn" title="Phóng to (+)" aria-label="Phóng to">+</button>
@@ -347,14 +364,14 @@
 
                     <div class="slide-canvas-stage" id="pdf-canvas-stage">
                       <div class="slide-loading-indicator" id="pdf-loading-indicator">
-                        ⏳ Đang tải trang slide...
+                        ⏳ Đang tải trang tài liệu...
                       </div>
-                      <canvas id="pdf-render-canvas" class="pdf-render-canvas" aria-label="Trình chiếu Slide bài giảng Triết học Mác - Lênin"></canvas>
+                      <canvas id="pdf-render-canvas" class="pdf-render-canvas" aria-label="Khung hiển thị tài liệu PDF Triết học Mác - Lênin"></canvas>
                     </div>
 
                     <div class="slide-viewer-footer-hint">
-                      <span>💡 Mẹo: Bấm phím mũi tên <strong>← Trái</strong> / <strong>Phải →</strong> trên bàn phím để chuyển slide nhanh.</span>
-                      <span>Chuyển đổi chuyên đề sẽ tự động nhảy tới đúng trang mở đầu của mục học.</span>
+                      <span id="pdf-footer-hint-primary">💡 Mẹo: Bấm phím mũi tên <strong>← Trái</strong> / <strong>Phải →</strong> trên bàn phím để lật trang nhanh.</span>
+                      <span id="pdf-footer-hint-secondary">Chuyển đổi chuyên đề sẽ tự động nhảy tới đúng trang mở đầu của mục học tương ứng.</span>
                     </div>
                   </div>
                 </div>

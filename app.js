@@ -42,7 +42,9 @@ if (typeof window !== "undefined" && window.pdfjsLib) {
 }
 
 const DEFAULT_SLIDE_PDF_PATH = "./assets/slides/slide-triet-hoc.pdf";
+const DEFAULT_BOOK_PDF_PATH = "./assets/books/giao-trinh-triet-hoc.pdf";
 const DEFAULT_TOTAL_SLIDE_PAGES = 388;
+const DEFAULT_TOTAL_BOOK_PAGES = 231;
 const DEFAULT_AVATAR_SVG =
   "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='64' height='64' viewBox='0 0 24 24' fill='%231E3A8A'><circle cx='12' cy='8' r='4' fill='%23FCD34D'/><path d='M4 20c0-4 4-6 8-6s8 2 8 6' fill='%23FFFFFF'/></svg>";
 
@@ -131,19 +133,34 @@ let currentActiveViewId = "view-overview";
 let currentLessonId = "";
 let currentQuizChapterFilter = "all";
 
-/* Biến quản lý Native PDF.js Slide Viewer, Smart Cache & Khóa chống tải trùng lặp */
-let cachedPdfDoc = null;
-let cachedPdfPath = null;
-let pdfLoadingPromise = null;
-let pdfLoadingPath = null;
-let latestRequestedSlidePage = 1;
-let currentSlidePage = 1;
-let totalSlidePages = DEFAULT_TOTAL_SLIDE_PAGES;
-let currentZoomMultiplier = 1.0;
+/* Bộ nhớ đệm PDF đa nguồn độc lập (Slide bài giảng & Giáo trình chuẩn Bộ GD&ĐT) */
+const pdfCache = {
+  slide: {
+    doc: null,
+    promise: null,
+    url: DEFAULT_SLIDE_PDF_PATH,
+    totalPages: DEFAULT_TOTAL_SLIDE_PAGES,
+    currentPage: 6,
+    zoom: 1.0,
+    fallback: false
+  },
+  book: {
+    doc: null,
+    promise: null,
+    url: DEFAULT_BOOK_PDF_PATH,
+    totalPages: DEFAULT_TOTAL_BOOK_PAGES,
+    currentPage: 8,
+    zoom: 1.0,
+    fallback: false
+  }
+};
+
+let activeMaterialTabMode = "summary"; // "summary" | "slide" | "book"
+let activePdfSource = "slide";         // "slide" | "book"
 let isPageRendering = false;
-let pendingPageNumber = null;
+let pendingRenderRequest = null;
 let activeRenderTask = null;
-let usingVirtualDeckFallback = false;
+let pdfRenderGeneration = 0;
 
 const quizAppState = {
   questions: [],
@@ -251,7 +268,9 @@ function switchDashboardView(targetViewId, options) {
   if (targetViewId === "view-materials" && !(options && options.skipSlideRender)) {
     const pdfPanel = document.getElementById("tab-panel-pdf");
     if (pdfPanel && pdfPanel.classList.contains("active")) {
-      queueRenderSlidePage(currentSlidePage);
+      const lesson = LESSONS_DATA[currentLessonId] || null;
+      const entry = getPdfCacheEntry(activePdfSource);
+      loadAndRenderPdfSource(activePdfSource, lesson, entry.currentPage, false);
     }
   }
 }
@@ -431,15 +450,108 @@ function renderSummaryReader(lessonId) {
 }
 
 /* ============================================================================
-   NATIVE WEB SLIDE VIEWER (MOZILLA PDF.JS v3.11.174 & SMART CACHE)
+   MULTI-SOURCE NATIVE PDF VIEWER (SLIDE BÀI GIẢNG & GIÁO TRÌNH BỘ GD&ĐT)
    ============================================================================ */
 
-function findLessonBySlidePage(pageNum) {
+function normalizePdfSource(sourceKey) {
+  return sourceKey === "book" ? "book" : "slide";
+}
+
+function getPdfCacheEntry(sourceKey) {
+  return pdfCache[normalizePdfSource(sourceKey)];
+}
+
+function getLessonSlideRange(lessonObj) {
+  const start = Math.max(1, Number(lessonObj && lessonObj.slideStartPage) || 1);
+  const end = Math.max(start, Number(lessonObj && lessonObj.slideEndPage) || pdfCache.slide.totalPages);
+  return { start: start, end: end };
+}
+
+function getLessonBookRange(lessonObj) {
+  const start = Math.max(1, Number(lessonObj && lessonObj.bookStartPage) || 1);
+  const end = Math.max(start, Number(lessonObj && lessonObj.bookEndPage) || pdfCache.book.totalPages);
+  const printPages = String((lessonObj && lessonObj.bookPrintPages) || "").trim();
+  return { start: start, end: end, printPages: printPages };
+}
+
+function updateActiveLessonMetaLabel() {
+  const pagesEl = document.getElementById("active-lesson-pages-meta");
+  if (!pagesEl) return;
+  const lesson = LESSONS_DATA[currentLessonId];
+  if (!lesson) return;
+
+  const slideRange = getLessonSlideRange(lesson);
+  const bookRange = getLessonBookRange(lesson);
+  const printSuffix = bookRange.printPages ? (" (Sách tr. " + bookRange.printPages + ")") : "";
+
+  if (activeMaterialTabMode === "slide") {
+    pagesEl.textContent =
+      "Slide bài giảng: Trang " + slideRange.start + " – " + slideRange.end + " / " + pdfCache.slide.totalPages;
+  } else if (activeMaterialTabMode === "book") {
+    pagesEl.textContent =
+      "Giáo trình Bộ GD&ĐT: Trang PDF " + bookRange.start + " – " + bookRange.end + " / " + pdfCache.book.totalPages + printSuffix;
+  } else {
+    pagesEl.textContent =
+      "Slide tr. " + slideRange.start + "–" + slideRange.end +
+      " • Giáo trình PDF tr. " + bookRange.start + "–" + bookRange.end + printSuffix;
+  }
+}
+
+function syncPdfViewerChrome(sourceKey, lessonObj) {
+  const key = normalizePdfSource(sourceKey);
+  const lesson = lessonObj || LESSONS_DATA[currentLessonId] || {};
+  const slideRange = getLessonSlideRange(lesson);
+  const bookRange = getLessonBookRange(lesson);
+
+  const viewerCard = document.getElementById("native-slide-viewer-container");
+  const pathLabelEl = document.getElementById("pdf-filename-label");
+  const prevPageBtn = document.getElementById("pdf-prev-page-btn");
+  const nextPageBtn = document.getElementById("pdf-next-page-btn");
+  const loadingEl = document.getElementById("pdf-loading-indicator");
+  const hintSecondaryEl = document.getElementById("pdf-footer-hint-secondary");
+
+  if (viewerCard) {
+    viewerCard.setAttribute("data-pdf-source", key);
+  }
+
+  if (key === "book") {
+    const printInfo = bookRange.printPages ? (" • Sách in tr. " + bookRange.printPages) : "";
+    if (pathLabelEl) {
+      pathLabelEl.textContent =
+        "Giáo trình chuẩn Bộ GD&ĐT • PDF tr. " + bookRange.start + " – " + bookRange.end + printInfo;
+    }
+    if (prevPageBtn) prevPageBtn.textContent = "← Trang trước";
+    if (nextPageBtn) nextPageBtn.textContent = "Trang tiếp →";
+    if (loadingEl) loadingEl.textContent = "⏳ Đang tải trang giáo trình...";
+    if (hintSecondaryEl) {
+      hintSecondaryEl.textContent =
+        "Bản scan trang đôi Giáo trình Bộ GD&ĐT (231 trang PDF tương ứng 459 trang sách in).";
+    }
+  } else {
+    if (pathLabelEl) {
+      pathLabelEl.textContent =
+        "Slide bài giảng • Mục từ trang " + slideRange.start + " – " + slideRange.end;
+    }
+    if (prevPageBtn) prevPageBtn.textContent = "← Slide trước";
+    if (nextPageBtn) nextPageBtn.textContent = "Slide tiếp →";
+    if (loadingEl) loadingEl.textContent = "⏳ Đang tải trang slide...";
+    if (hintSecondaryEl) {
+      hintSecondaryEl.textContent =
+        "Chuyển đổi chuyên đề sẽ tự động nhảy tới đúng trang mở đầu của mục học tương ứng.";
+    }
+  }
+}
+
+function findLessonByPdfPage(pageNum, sourceKey) {
+  const key = normalizePdfSource(sourceKey);
   const keys = getLessonKeys();
   let matchedKey = keys[0];
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
-    const startPg = Number((LESSONS_DATA[k] && LESSONS_DATA[k].slideStartPage) || 1);
+    const item = LESSONS_DATA[k];
+    const startPg = key === "book"
+      ? Number((item && item.bookStartPage) || 1)
+      : Number((item && item.slideStartPage) || 1);
     if (pageNum >= startPg) {
       matchedKey = k;
     }
@@ -448,6 +560,7 @@ function findLessonBySlidePage(pageNum) {
 }
 
 function syncSlideToolbarUI() {
+  const entry = getPdfCacheEntry(activePdfSource);
   const pageInput = document.getElementById("pdf-page-input");
   const totalPagesEl = document.getElementById("pdf-total-pages");
   const prevPageBtn = document.getElementById("pdf-prev-page-btn");
@@ -455,26 +568,30 @@ function syncSlideToolbarUI() {
   const zoomTextEl = document.getElementById("pdf-zoom-level-text");
 
   if (pageInput) {
-    pageInput.value = currentSlidePage;
-    pageInput.max = totalSlidePages;
+    pageInput.max = entry.totalPages;
+    pageInput.value = entry.currentPage;
   }
-  if (totalPagesEl) totalPagesEl.textContent = totalSlidePages;
-  if (prevPageBtn) prevPageBtn.disabled = (currentSlidePage <= 1);
-  if (nextPageBtn) nextPageBtn.disabled = (currentSlidePage >= totalSlidePages);
-  if (zoomTextEl) zoomTextEl.textContent = Math.round(currentZoomMultiplier * 100) + "%";
+  if (totalPagesEl) totalPagesEl.textContent = entry.totalPages;
+  if (prevPageBtn) prevPageBtn.disabled = (entry.currentPage <= 1);
+  if (nextPageBtn) nextPageBtn.disabled = (entry.currentPage >= entry.totalPages);
+  if (zoomTextEl) zoomTextEl.textContent = Math.round(entry.zoom * 100) + "%";
 }
 
-function renderVirtualHiDPISlideToCanvas(pageNum) {
+function renderVirtualHiDPISlideToCanvas(pageNum, sourceKey) {
+  const key = normalizePdfSource(sourceKey || activePdfSource);
+  const entry = getPdfCacheEntry(key);
   const canvas = document.getElementById("pdf-render-canvas");
   const stage = document.getElementById("pdf-canvas-stage");
   if (!canvas || !stage) return;
 
-  const matchedLesson = findLessonBySlidePage(pageNum);
-  const startPg = Number(matchedLesson.slideStartPage || 1);
-  const slideOffset = Math.max(1, pageNum - startPg + 1);
+  const matchedLesson = findLessonByPdfPage(pageNum, key);
+  const startPg = key === "book"
+    ? Number(matchedLesson.bookStartPage || 1)
+    : Number(matchedLesson.slideStartPage || 1);
+  const pageOffset = Math.max(1, pageNum - startPg + 1);
 
   const stageWidth = Math.max(640, (stage.clientWidth || 920) - 32);
-  const cssWidth = Math.round(stageWidth * currentZoomMultiplier);
+  const cssWidth = Math.round(stageWidth * entry.zoom);
   const cssHeight = Math.round(cssWidth * (9 / 16));
   const dpr = window.devicePixelRatio || 1;
 
@@ -491,17 +608,23 @@ function renderVirtualHiDPISlideToCanvas(pageNum) {
   ctx.fillRect(0, 0, cssWidth, cssHeight);
 
   const grad = ctx.createLinearGradient(0, 0, cssWidth, 0);
-  grad.addColorStop(0, "#1E3A8A");
-  grad.addColorStop(1, "#2563EB");
+  if (key === "book") {
+    grad.addColorStop(0, "#78350F");
+    grad.addColorStop(1, "#B45309");
+  } else {
+    grad.addColorStop(0, "#1E3A8A");
+    grad.addColorStop(1, "#2563EB");
+  }
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, cssWidth, Math.round(cssHeight * 0.14));
 
   const scaleUnit = cssWidth / 960;
 
-  ctx.fillStyle = "#DBEAFE";
+  ctx.fillStyle = key === "book" ? "#FEF3C7" : "#DBEAFE";
   ctx.font = "700 " + Math.round(13 * scaleUnit) + "px 'Be Vietnam Pro', sans-serif";
   ctx.fillText(
-    "HỌC PHẦN TRIẾT HỌC MÁC - LÊNIN (PHI1001) • " + (matchedLesson.badge || "CHƯƠNG HỌC").toUpperCase(),
+    (key === "book" ? "GIÁO TRÌNH BỘ GD&ĐT • " : "SLIDE BÀI GIẢNG (PHI1001) • ") +
+      (matchedLesson.badge || "CHƯƠNG HỌC").toUpperCase(),
     Math.round(36 * scaleUnit),
     Math.round(28 * scaleUnit)
   );
@@ -521,7 +644,7 @@ function renderVirtualHiDPISlideToCanvas(pageNum) {
   ctx.fillStyle = "#FDE68A";
   ctx.font = "800 " + Math.round(14 * scaleUnit) + "px 'Be Vietnam Pro', sans-serif";
   ctx.fillText(
-    "TRANG " + pageNum + " / " + totalSlidePages,
+    "TRANG " + pageNum + " / " + entry.totalPages,
     badgeX + Math.round(18 * scaleUnit),
     badgeY + Math.round(22 * scaleUnit)
   );
@@ -537,13 +660,13 @@ function renderVirtualHiDPISlideToCanvas(pageNum) {
   ctx.lineWidth = 1.5;
   ctx.strokeRect(cardX, cardY, cardW, cardH);
 
-  ctx.fillStyle = "#2563EB";
+  ctx.fillStyle = key === "book" ? "#D97706" : "#2563EB";
   ctx.fillRect(cardX, cardY, Math.round(6 * scaleUnit), cardH);
 
-  ctx.fillStyle = "#1E3A8A";
+  ctx.fillStyle = key === "book" ? "#78350F" : "#1E3A8A";
   ctx.font = "800 " + Math.round(18 * scaleUnit) + "px 'Be Vietnam Pro', sans-serif";
   ctx.fillText(
-    "Slide #" + slideOffset + " của chuyên đề (Mục bắt đầu từ trang " + startPg + ")",
+    (key === "book" ? "Trang Giáo trình #" : "Slide #") + pageOffset + " của chuyên đề (Bắt đầu từ trang PDF " + startPg + ")",
     cardX + Math.round(24 * scaleUnit),
     cardY + Math.round(36 * scaleUnit)
   );
@@ -578,7 +701,7 @@ function renderVirtualHiDPISlideToCanvas(pageNum) {
   ctx.fillStyle = "#64748B";
   ctx.font = "600 " + Math.round(12 * scaleUnit) + "px 'Be Vietnam Pro', sans-serif";
   ctx.fillText(
-    "Không tìm thấy tệp slide PDF tại " + normalizeRelativeAssetPath(matchedLesson.slidePdfPath || DEFAULT_SLIDE_PDF_PATH) + " — Đang hiển thị bản tóm tắt trực quan.",
+    "Không tìm thấy tệp PDF tại " + normalizeRelativeAssetPath(entry.url) + " — Đang hiển thị bản tóm tắt trực quan.",
     Math.round(36 * scaleUnit),
     cssHeight - Math.round(16 * scaleUnit)
   );
@@ -586,9 +709,13 @@ function renderVirtualHiDPISlideToCanvas(pageNum) {
   ctx.restore();
 }
 
-async function renderSlidePage(pageNum) {
-  const safePage = Math.max(1, Math.min(totalSlidePages, Number(pageNum) || 1));
-  currentSlidePage = safePage;
+async function renderPdfPageForSource(pageNum, sourceKey) {
+  const key = normalizePdfSource(sourceKey || activePdfSource);
+  const entry = getPdfCacheEntry(key);
+  const safePage = Math.max(1, Math.min(entry.totalPages, Number(pageNum) || 1));
+  entry.currentPage = safePage;
+
+  if (activePdfSource !== key) return;
   syncSlideToolbarUI();
 
   const loadingEl = document.getElementById("pdf-loading-indicator");
@@ -596,19 +723,24 @@ async function renderSlidePage(pageNum) {
   const stage = document.getElementById("pdf-canvas-stage");
   if (!canvas || !stage) return;
 
-  if (!cachedPdfDoc || usingVirtualDeckFallback) {
-    renderVirtualHiDPISlideToCanvas(safePage);
+  if (!entry.doc || entry.fallback) {
+    renderVirtualHiDPISlideToCanvas(safePage, key);
     return;
   }
 
+  const renderGen = ++pdfRenderGeneration;
   isPageRendering = true;
   if (loadingEl) loadingEl.classList.add("is-loading");
 
   try {
-    const page = await cachedPdfDoc.getPage(safePage);
+    const page = await entry.doc.getPage(safePage);
+    if (renderGen !== pdfRenderGeneration || activePdfSource !== key) {
+      return;
+    }
+
     const unscaledViewport = page.getViewport({ scale: 1 });
     const availableWidth = Math.max(480, (stage.clientWidth || 900) - 32);
-    const fitWidthScale = (availableWidth / unscaledViewport.width) * currentZoomMultiplier;
+    const fitWidthScale = (availableWidth / unscaledViewport.width) * entry.zoom;
     const viewport = page.getViewport({ scale: fitWidthScale });
 
     const dpr = window.devicePixelRatio || 1;
@@ -632,35 +764,48 @@ async function renderSlidePage(pageNum) {
 
     await activeRenderTask.promise;
   } catch (err) {
-    if (err && err.name !== "RenderingCancelledException") {
-      renderVirtualHiDPISlideToCanvas(safePage);
+    if (err && err.name !== "RenderingCancelledException" && activePdfSource === key) {
+      renderVirtualHiDPISlideToCanvas(safePage, key);
     }
   } finally {
-    isPageRendering = false;
-    if (loadingEl) loadingEl.classList.remove("is-loading");
-    if (pendingPageNumber !== null) {
-      const nextToRender = pendingPageNumber;
-      pendingPageNumber = null;
-      renderSlidePage(nextToRender);
+    if (renderGen === pdfRenderGeneration) {
+      isPageRendering = false;
+      if (loadingEl) loadingEl.classList.remove("is-loading");
+      if (pendingRenderRequest !== null) {
+        const nextReq = pendingRenderRequest;
+        pendingRenderRequest = null;
+        if (nextReq.sourceKey === activePdfSource) {
+          renderPdfPageForSource(nextReq.pageNum, nextReq.sourceKey);
+        }
+      }
     }
   }
 }
 
-function queueRenderSlidePage(pageNum, shouldSaveReading) {
-  const targetPage = Math.max(1, Math.min(totalSlidePages, Number(pageNum) || 1));
-  currentSlidePage = targetPage;
-  syncSlideToolbarUI();
+function queueRenderSlidePage(pageNum, shouldSaveReading, explicitSourceKey) {
+  const key = normalizePdfSource(explicitSourceKey || activePdfSource);
+  const entry = getPdfCacheEntry(key);
+  const targetPage = Math.max(1, Math.min(entry.totalPages, Number(pageNum) || 1));
+  entry.currentPage = targetPage;
+
+  if (activePdfSource === key) {
+    syncSlideToolbarUI();
+  }
 
   if (shouldSaveReading && !isInitialLessonBootstrap && activeStudentUser && currentLessonId) {
     const pdfPanel = document.getElementById("tab-panel-pdf");
     const isPdfActive = Boolean(pdfPanel && pdfPanel.classList.contains("active"));
-    scheduleSaveLastReadingState(currentLessonId, targetPage, isPdfActive);
+    scheduleSaveLastReadingState(currentLessonId, targetPage, isPdfActive, key);
+  }
+
+  if (activePdfSource !== key || !isPdfSlidePanelVisible()) {
+    return;
   }
 
   if (isPageRendering) {
-    pendingPageNumber = targetPage;
+    pendingRenderRequest = { sourceKey: key, pageNum: targetPage };
   } else {
-    renderSlidePage(targetPage);
+    renderPdfPageForSource(targetPage, key);
   }
 }
 
@@ -672,88 +817,107 @@ function isPdfSlidePanelVisible() {
   );
 }
 
-async function loadOrJumpSlidePdf(lessonObj, overridePage) {
-  if (!lessonObj) return;
-  const pdfPath = normalizeRelativeAssetPath(lessonObj.slidePdfPath || DEFAULT_SLIDE_PDF_PATH);
-  const startPage = Math.max(1, Number(lessonObj.slideStartPage) || 1);
-  const desiredPage = Math.max(1, Number(overridePage) || startPage);
-  latestRequestedSlidePage = desiredPage;
+async function loadAndRenderPdfSource(sourceKey, lessonObj, overridePage, shouldSaveReading) {
+  const key = normalizePdfSource(sourceKey);
+  const entry = getPdfCacheEntry(key);
+  const lesson = lessonObj || LESSONS_DATA[currentLessonId] || {};
 
-  const pathLabelEl = document.getElementById("pdf-filename-label");
+  const configuredUrl = key === "book"
+    ? normalizeRelativeAssetPath(lesson.bookPdfPath || DEFAULT_BOOK_PDF_PATH)
+    : normalizeRelativeAssetPath(lesson.slidePdfPath || DEFAULT_SLIDE_PDF_PATH);
+
+  if (entry.url !== configuredUrl) {
+    entry.url = configuredUrl;
+    entry.doc = null;
+    entry.promise = null;
+    entry.fallback = false;
+  }
+
+  const defaultStart = key === "book"
+    ? getLessonBookRange(lesson).start
+    : getLessonSlideRange(lesson).start;
+  const desiredPage = Math.max(1, Number(overridePage) || defaultStart);
+  entry.currentPage = Math.min(entry.totalPages, desiredPage);
+
+  if (activePdfSource === key) {
+    syncPdfViewerChrome(key, lesson);
+    syncSlideToolbarUI();
+  }
+
   const cacheBadgeEl = document.getElementById("pdf-cache-status-badge");
-  if (pathLabelEl) {
-    pathLabelEl.textContent = "Slide bài giảng • Bắt đầu từ trang " + startPage;
-  }
-
-  if (cachedPdfDoc && cachedPdfPath === pdfPath) {
-    if (cacheBadgeEl) {
-      cacheBadgeEl.textContent = "⚡ Chuyển trang tức thì";
-    }
-    currentSlidePage = Math.min(totalSlidePages, desiredPage);
-    syncSlideToolbarUI();
-    if (isPdfSlidePanelVisible()) {
-      queueRenderSlidePage(currentSlidePage);
-    }
-    return;
-  }
-
-  if (usingVirtualDeckFallback && cachedPdfPath === pdfPath) {
-    currentSlidePage = Math.min(totalSlidePages, desiredPage);
-    syncSlideToolbarUI();
-    if (isPdfSlidePanelVisible()) {
-      queueRenderSlidePage(currentSlidePage);
-    }
-    return;
-  }
-
   const loadingEl = document.getElementById("pdf-loading-indicator");
-  if (loadingEl) loadingEl.classList.add("is-loading");
 
-  if (!pdfLoadingPromise || pdfLoadingPath !== pdfPath) {
-    pdfLoadingPath = pdfPath;
-    pdfLoadingPromise = (async function () {
+  if (entry.doc || entry.fallback) {
+    entry.currentPage = Math.max(1, Math.min(entry.totalPages, desiredPage));
+    if (activePdfSource === key) {
+      if (cacheBadgeEl) {
+        cacheBadgeEl.textContent = entry.fallback
+          ? "Chế độ xem tóm tắt trực quan"
+          : (key === "book"
+              ? ("⚡ Giáo trình sẵn sàng (" + entry.totalPages + " trang)")
+              : ("⚡ Slide sẵn sàng (" + entry.totalPages + " trang)"));
+      }
+      updateActiveLessonMetaLabel();
+      syncSlideToolbarUI();
+      if (isPdfSlidePanelVisible()) {
+        queueRenderSlidePage(entry.currentPage, shouldSaveReading, key);
+      }
+    }
+    return;
+  }
+
+  if (activePdfSource === key) {
+    if (loadingEl) loadingEl.classList.add("is-loading");
+    if (cacheBadgeEl) {
+      cacheBadgeEl.textContent = key === "book" ? "⏳ Đang nạp Giáo trình PDF..." : "⏳ Đang nạp Slide PDF...";
+    }
+  }
+
+  if (!entry.promise) {
+    entry.promise = (async function () {
       if (!window.pdfjsLib) throw new Error("PDF.js chưa sẵn sàng");
       const loadingTask = window.pdfjsLib.getDocument({
-        url: pdfPath,
+        url: entry.url,
         disableAutoFetch: true,
         disableStream: false
       });
       const pdfDoc = await loadingTask.promise;
-      cachedPdfDoc = pdfDoc;
-      cachedPdfPath = pdfPath;
-      usingVirtualDeckFallback = false;
-      totalSlidePages = pdfDoc.numPages || DEFAULT_TOTAL_SLIDE_PAGES;
+      entry.doc = pdfDoc;
+      entry.fallback = false;
+      entry.totalPages = pdfDoc.numPages || (key === "book" ? DEFAULT_TOTAL_BOOK_PAGES : DEFAULT_TOTAL_SLIDE_PAGES);
       return pdfDoc;
     })();
   }
 
   try {
-    await pdfLoadingPromise;
-    if (cacheBadgeEl) {
-      cacheBadgeEl.textContent = "✓ Đã tải " + totalSlidePages + " trang slide";
+    await entry.promise;
+    if (activePdfSource === key && cacheBadgeEl) {
+      cacheBadgeEl.textContent = key === "book"
+        ? ("✓ Đã tải " + entry.totalPages + " trang Giáo trình")
+        : ("✓ Đã tải " + entry.totalPages + " trang Slide");
     }
   } catch (err) {
-    console.error("[PDF Viewer Error] Không thể tải file slide PDF:", err);
-    cachedPdfDoc = null;
-    cachedPdfPath = pdfPath;
-    usingVirtualDeckFallback = true;
-    totalSlidePages = DEFAULT_TOTAL_SLIDE_PAGES;
-
-    if (cacheBadgeEl) {
+    console.error("[PDF Viewer Error] Không thể tải tài liệu PDF (" + key + "):", err);
+    entry.doc = null;
+    entry.fallback = true;
+    entry.totalPages = key === "book" ? DEFAULT_TOTAL_BOOK_PAGES : DEFAULT_TOTAL_SLIDE_PAGES;
+    if (activePdfSource === key && cacheBadgeEl) {
       cacheBadgeEl.textContent = "Chế độ xem tóm tắt trực quan";
     }
   } finally {
-    if (pdfLoadingPath === pdfPath) {
-      pdfLoadingPromise = null;
-      pdfLoadingPath = null;
+    entry.promise = null;
+    if (activePdfSource === key && loadingEl) {
+      loadingEl.classList.remove("is-loading");
     }
-    if (loadingEl) loadingEl.classList.remove("is-loading");
   }
 
-  currentSlidePage = Math.max(1, Math.min(totalSlidePages, latestRequestedSlidePage));
-  syncSlideToolbarUI();
-  if (isPdfSlidePanelVisible()) {
-    queueRenderSlidePage(currentSlidePage);
+  entry.currentPage = Math.max(1, Math.min(entry.totalPages, entry.currentPage));
+  if (activePdfSource === key) {
+    updateActiveLessonMetaLabel();
+    syncSlideToolbarUI();
+    if (isPdfSlidePanelVisible()) {
+      queueRenderSlidePage(entry.currentPage, shouldSaveReading, key);
+    }
   }
 }
 
@@ -767,21 +931,34 @@ function selectLesson(lessonId, options) {
   if (!lesson) return;
   currentLessonId = lessonId;
 
-  const badgeEl = document.getElementById("active-lesson-chapter-badge");
-  const pagesEl = document.getElementById("active-lesson-pages-meta");
-  const startPg = Math.max(1, Number(lesson.slideStartPage) || 1);
-  const targetPage = opts.preserveSlidePage
-    ? Math.max(1, currentSlidePage || startPg)
-    : Math.max(1, Number(opts.targetSlidePage) || startPg);
+  const slideRange = getLessonSlideRange(lesson);
+  const bookRange = getLessonBookRange(lesson);
 
-  if (badgeEl) badgeEl.textContent = lesson.badge || "Chuyên đề Triết học";
-  if (pagesEl) {
-    pagesEl.textContent = lesson.pages || ("Slide trang " + startPg + " / " + totalSlidePages);
+  if (!opts.preserveSlidePage) {
+    pdfCache.slide.currentPage = Math.min(pdfCache.slide.totalPages, slideRange.start);
+    pdfCache.book.currentPage = Math.min(pdfCache.book.totalPages, bookRange.start);
+
+    if (opts.targetSlidePage) {
+      const targetSrc = normalizePdfSource(opts.targetPdfSource || activePdfSource);
+      const targetEntry = getPdfCacheEntry(targetSrc);
+      targetEntry.currentPage = Math.max(1, Math.min(targetEntry.totalPages, Number(opts.targetSlidePage) || 1));
+    }
   }
 
+  const badgeEl = document.getElementById("active-lesson-chapter-badge");
+  if (badgeEl) badgeEl.textContent = lesson.badge || "Chuyên đề Triết học";
+
+  updateActiveLessonMetaLabel();
+  syncPdfViewerChrome(activePdfSource, lesson);
+  syncSlideToolbarUI();
   syncHorizontalLessonToolbar(lessonId);
   renderSummaryReader(lessonId);
-  loadOrJumpSlidePdf(lesson, targetPage);
+
+  if (isPdfSlidePanelVisible()) {
+    const activeEntry = getPdfCacheEntry(activePdfSource);
+    loadAndRenderPdfSource(activePdfSource, lesson, activeEntry.currentPage, false);
+  }
+
   if (!opts.preserveSlidePage) {
     loadPersonalNoteForLesson(lessonId);
   }
@@ -792,7 +969,8 @@ function selectLesson(lessonId, options) {
   if (!opts.skipSaveReading && !isInitialLessonBootstrap && activeStudentUser) {
     const pdfPanel = document.getElementById("tab-panel-pdf");
     const isPdfActive = Boolean(pdfPanel && pdfPanel.classList.contains("active"));
-    scheduleSaveLastReadingState(lessonId, targetPage, isPdfActive);
+    const activeEntry = getPdfCacheEntry(activePdfSource);
+    scheduleSaveLastReadingState(lessonId, activeEntry.currentPage, isPdfActive, activePdfSource);
   }
 }
 
@@ -850,11 +1028,23 @@ async function handleToggleCompleteLesson() {
   }
 }
 
-function activateMaterialTab(targetPanelId, options) {
-  const skipSave = Boolean(options && options.skipSaveReading);
+function activateMaterialTab(targetModeOrPanelId, options) {
+  const opts = options || {};
+  const skipSave = Boolean(opts.skipSaveReading);
+
+  let nextMode = "summary";
+  if (targetModeOrPanelId === "slide" || targetModeOrPanelId === "book") {
+    nextMode = targetModeOrPanelId;
+  } else if (targetModeOrPanelId === "tab-panel-pdf") {
+    nextMode = normalizePdfSource(opts.pdfSource || activePdfSource);
+  }
+
+  activeMaterialTabMode = nextMode;
+  const targetPanelId = nextMode === "summary" ? "tab-panel-summary" : "tab-panel-pdf";
 
   document.querySelectorAll(".tab-trigger-btn").forEach(function (btn) {
-    const isMatch = btn.getAttribute("data-tab-target") === targetPanelId;
+    const btnMode = btn.getAttribute("data-material-mode");
+    const isMatch = btnMode ? (btnMode === nextMode) : (btn.getAttribute("data-tab-target") === targetPanelId);
     btn.classList.toggle("active", isMatch);
     btn.setAttribute("aria-selected", isMatch ? "true" : "false");
   });
@@ -863,15 +1053,40 @@ function activateMaterialTab(targetPanelId, options) {
     panel.classList.toggle("active", panel.id === targetPanelId);
   });
 
-  if (targetPanelId === "tab-panel-pdf") {
-    requestAnimationFrame(function () {
-      queueRenderSlidePage(currentSlidePage, !skipSave);
-    });
-  } else if (targetPanelId === "tab-panel-summary") {
-    if (!skipSave && !isInitialLessonBootstrap && activeStudentUser && currentLessonId) {
-      scheduleSaveLastReadingState(currentLessonId, currentSlidePage, false);
-    }
+  const pdfPanel = document.getElementById("tab-panel-pdf");
+  if (pdfPanel && nextMode !== "summary") {
+    pdfPanel.setAttribute("aria-labelledby", nextMode === "book" ? "tab-btn-book" : "tab-btn-slide");
   }
+
+  updateActiveLessonMetaLabel();
+
+  if (nextMode === "summary") {
+    if (!skipSave && !isInitialLessonBootstrap && activeStudentUser && currentLessonId) {
+      const currEntry = getPdfCacheEntry(activePdfSource);
+      scheduleSaveLastReadingState(currentLessonId, currEntry.currentPage, false, activePdfSource);
+    }
+    return;
+  }
+
+  if (activePdfSource !== nextMode && activeRenderTask && typeof activeRenderTask.cancel === "function") {
+    try { activeRenderTask.cancel(); } catch (e) {}
+  }
+  activePdfSource = nextMode;
+
+  const lesson = LESSONS_DATA[currentLessonId] || {};
+  const entry = getPdfCacheEntry(nextMode);
+  const startForMode = nextMode === "book"
+    ? getLessonBookRange(lesson).start
+    : getLessonSlideRange(lesson).start;
+  const targetPage = opts.preserveSourcePage
+    ? entry.currentPage
+    : (Number(opts.targetPage) || startForMode);
+
+  syncPdfViewerChrome(nextMode, lesson);
+
+  requestAnimationFrame(function () {
+    loadAndRenderPdfSource(nextMode, lesson, targetPage, !skipSave);
+  });
 }
 
 function updateProgressCounters() {
@@ -2258,12 +2473,24 @@ function renderResumeReadingBanner() {
   const title = lastReadingState.lessonTitle || lastReadingState.lessonId;
   const page = Math.max(1, Number(lastReadingState.pdfPage) || 1);
   const isPdfTab = Boolean(lastReadingState.isPdfTab);
-  const modeSuffix = isPdfTab ? ("Slide trang " + page) : "Tóm tắt lý thuyết";
+  const pdfSrc = normalizePdfSource(lastReadingState.pdfSource);
 
-  btnEl.textContent = "📖 Tiếp tục đọc " + badge + " — " + title + " (" + modeSuffix + ")";
+  let iconPrefix = "📖";
+  let modeSuffix = "Tóm tắt lý thuyết";
+  if (isPdfTab) {
+    if (pdfSrc === "book") {
+      iconPrefix = "📕";
+      modeSuffix = "Giáo trình PDF trang " + page;
+    } else {
+      iconPrefix = "🖥️";
+      modeSuffix = "Slide trang " + page;
+    }
+  }
+
+  btnEl.textContent = iconPrefix + " Tiếp tục đọc " + badge + " — " + title + " (" + modeSuffix + ")";
   if (subEl && lastReadingState.updatedAtClientISO) {
     const dtStr = new Date(lastReadingState.updatedAtClientISO).toLocaleString("vi-VN");
-    subEl.textContent = "Lần xem gần nhất: " + dtStr + " • Bấm để mở đúng mục và tab học liệu đang đọc dở.";
+    subEl.textContent = "Lần xem gần nhất: " + dtStr + " • Bấm để mở đúng loại học liệu và trang đang đọc dở.";
   }
   bannerEl.classList.add("is-visible");
 }
@@ -2303,15 +2530,21 @@ async function loadLastReadingStateForUser(uid) {
   renderResumeReadingBanner();
 }
 
-function scheduleSaveLastReadingState(lessonId, pdfPage, isPdfTab) {
+function scheduleSaveLastReadingState(lessonId, pdfPage, isPdfTab, pdfSource) {
   if (!activeStudentUser || !lessonId) return;
   const lesson = LESSONS_DATA[lessonId] || {};
+  const normalizedSource = normalizePdfSource(pdfSource || activePdfSource);
+  const fallbackPage = normalizedSource === "book"
+    ? (Number(lesson.bookStartPage) || 1)
+    : (Number(lesson.slideStartPage) || 1);
+
   const payload = {
     lessonId: lessonId,
     lessonTitle: lesson.title || lessonId,
     chapterBadge: lesson.badge || "Chuyên đề",
-    pdfPage: Math.max(1, Number(pdfPage) || Number(lesson.slideStartPage) || 1),
+    pdfPage: Math.max(1, Number(pdfPage) || fallbackPage),
     isPdfTab: Boolean(isPdfTab),
+    pdfSource: normalizedSource,
     updatedAtClientISO: new Date().toISOString()
   };
 
@@ -2348,14 +2581,23 @@ function handleResumeReadingClick() {
   const targetLessonId = lastReadingState.lessonId;
   const targetPage = Math.max(1, Number(lastReadingState.pdfPage) || 1);
   const wasPdfTab = Boolean(lastReadingState.isPdfTab);
-  const targetTabId = wasPdfTab ? "tab-panel-pdf" : "tab-panel-summary";
+  const savedPdfSource = normalizePdfSource(lastReadingState.pdfSource);
 
   switchDashboardView("view-materials", { skipSlideRender: true });
-  activateMaterialTab(targetTabId, { skipSaveReading: true });
   selectLesson(targetLessonId, {
     targetSlidePage: targetPage,
+    targetPdfSource: savedPdfSource,
     skipSaveReading: true
   });
+
+  if (wasPdfTab) {
+    activateMaterialTab(savedPdfSource, {
+      targetPage: targetPage,
+      skipSaveReading: true
+    });
+  } else {
+    activateMaterialTab("summary", { skipSaveReading: true });
+  }
 }
 
 /* ============================================================================
@@ -2664,8 +2906,8 @@ function handleGlobalSearchResultSelect(type, itemId) {
     if (!lesson) return;
     const targetPage = Math.max(1, Number(lesson.slideStartPage) || 1);
     switchDashboardView("view-materials", { skipSlideRender: true });
-    activateMaterialTab("tab-panel-pdf", { skipSaveReading: true });
-    selectLesson(itemId, { targetSlidePage: targetPage });
+    selectLesson(itemId, { targetSlidePage: targetPage, targetPdfSource: "slide", skipSaveReading: true });
+    activateMaterialTab("slide", { targetPage: targetPage });
     return;
   }
 
@@ -3023,11 +3265,12 @@ function bindUIEventListeners() {
 
   document.querySelectorAll(".tab-trigger-btn").forEach(function (btn) {
     btn.addEventListener("click", function () {
-      activateMaterialTab(btn.getAttribute("data-tab-target"));
+      const mode = btn.getAttribute("data-material-mode") || btn.getAttribute("data-tab-target");
+      activateMaterialTab(mode);
     });
   });
 
-  // 7. Thanh điều khiển Native PDF.js Slide Viewer
+  // 7. Thanh điều khiển Native PDF.js Multi-Source Viewer (Slide & Giáo trình)
   const prevSlideBtn = document.getElementById("pdf-prev-page-btn");
   const nextSlideBtn = document.getElementById("pdf-next-page-btn");
   const pageInputEl = document.getElementById("pdf-page-input");
@@ -3038,29 +3281,37 @@ function bindUIEventListeners() {
 
   if (prevSlideBtn) {
     prevSlideBtn.addEventListener("click", function () {
-      if (currentSlidePage > 1) queueRenderSlidePage(currentSlidePage - 1, true);
+      const entry = getPdfCacheEntry(activePdfSource);
+      if (entry.currentPage > 1) {
+        queueRenderSlidePage(entry.currentPage - 1, true, activePdfSource);
+      }
     });
   }
   if (nextSlideBtn) {
     nextSlideBtn.addEventListener("click", function () {
-      if (currentSlidePage < totalSlidePages) queueRenderSlidePage(currentSlidePage + 1, true);
+      const entry = getPdfCacheEntry(activePdfSource);
+      if (entry.currentPage < entry.totalPages) {
+        queueRenderSlidePage(entry.currentPage + 1, true, activePdfSource);
+      }
     });
   }
   if (pageInputEl) {
     pageInputEl.addEventListener("change", function () {
+      const entry = getPdfCacheEntry(activePdfSource);
       const val = parseInt(pageInputEl.value, 10);
       if (!isNaN(val)) {
-        queueRenderSlidePage(Math.max(1, Math.min(totalSlidePages, val)), true);
+        queueRenderSlidePage(Math.max(1, Math.min(entry.totalPages, val)), true, activePdfSource);
       } else {
-        pageInputEl.value = currentSlidePage;
+        pageInputEl.value = entry.currentPage;
       }
     });
     pageInputEl.addEventListener("keydown", function (e) {
       if (e.key === "Enter") {
         e.preventDefault();
+        const entry = getPdfCacheEntry(activePdfSource);
         const val = parseInt(pageInputEl.value, 10);
         if (!isNaN(val)) {
-          queueRenderSlidePage(Math.max(1, Math.min(totalSlidePages, val)), true);
+          queueRenderSlidePage(Math.max(1, Math.min(entry.totalPages, val)), true, activePdfSource);
         }
         pageInputEl.blur();
       }
@@ -3068,14 +3319,16 @@ function bindUIEventListeners() {
   }
   if (zoomInBtn) {
     zoomInBtn.addEventListener("click", function () {
-      currentZoomMultiplier = Math.min(2.25, Math.round((currentZoomMultiplier + 0.15) * 100) / 100);
-      queueRenderSlidePage(currentSlidePage);
+      const entry = getPdfCacheEntry(activePdfSource);
+      entry.zoom = Math.min(2.25, Math.round((entry.zoom + 0.15) * 100) / 100);
+      queueRenderSlidePage(entry.currentPage, false, activePdfSource);
     });
   }
   if (zoomOutBtn) {
     zoomOutBtn.addEventListener("click", function () {
-      currentZoomMultiplier = Math.max(0.6, Math.round((currentZoomMultiplier - 0.15) * 100) / 100);
-      queueRenderSlidePage(currentSlidePage);
+      const entry = getPdfCacheEntry(activePdfSource);
+      entry.zoom = Math.max(0.6, Math.round((entry.zoom - 0.15) * 100) / 100);
+      queueRenderSlidePage(entry.currentPage, false, activePdfSource);
     });
   }
   if (fullscreenBtn && slideViewerCard) {
@@ -3095,7 +3348,8 @@ function bindUIEventListeners() {
       fullscreenBtn.textContent = document.fullscreenElement ? "⤓ Thoát Toàn màn hình" : "⛶ Toàn màn hình";
     }
     setTimeout(function () {
-      queueRenderSlidePage(currentSlidePage);
+      const entry = getPdfCacheEntry(activePdfSource);
+      queueRenderSlidePage(entry.currentPage, false, activePdfSource);
     }, 80);
   });
 
@@ -3107,23 +3361,22 @@ function bindUIEventListeners() {
         return;
       }
     }
-    const pdfPanel = document.getElementById("tab-panel-pdf");
-    const isSlideVisible = (currentActiveViewId === "view-materials" && pdfPanel && pdfPanel.classList.contains("active")) || Boolean(document.fullscreenElement);
-    if (!isSlideVisible) return;
+    if (!isPdfSlidePanelVisible()) return;
+    const entry = getPdfCacheEntry(activePdfSource);
 
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      if (currentSlidePage > 1) queueRenderSlidePage(currentSlidePage - 1, true);
+      if (entry.currentPage > 1) queueRenderSlidePage(entry.currentPage - 1, true, activePdfSource);
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      if (currentSlidePage < totalSlidePages) queueRenderSlidePage(currentSlidePage + 1, true);
+      if (entry.currentPage < entry.totalPages) queueRenderSlidePage(entry.currentPage + 1, true, activePdfSource);
     }
   });
 
   const debouncedSlideResizeHandler = debounce(function () {
-    const pdfPanel = document.getElementById("tab-panel-pdf");
-    if (currentActiveViewId === "view-materials" && pdfPanel && pdfPanel.classList.contains("active")) {
-      queueRenderSlidePage(currentSlidePage);
+    if (isPdfSlidePanelVisible()) {
+      const entry = getPdfCacheEntry(activePdfSource);
+      queueRenderSlidePage(entry.currentPage, false, activePdfSource);
     }
   }, 150);
 
