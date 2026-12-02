@@ -169,14 +169,80 @@
               <div class="resume-reading-banner" id="resume-reading-banner" role="region" aria-label="Tiếp tục bài học đang đọc dở">
                 <div class="resume-reading-info">
                   <span class="resume-reading-kicker">Tiếp tục từ vị trí gần nhất của bạn</span>
-                  <div style="font-size:0.86rem;color:var(--text-secondary);" id="resume-reading-subtext">
+                  <p class="resume-reading-subtext" id="resume-reading-subtext">
                     Hệ thống tự động ghi nhớ chuyên đề và trang slide bạn vừa xem.
-                  </div>
+                  </p>
                 </div>
-                <button type="button" class="resume-reading-btn" id="resume-reading-btn">
-                  📖 Tiếp tục đọc
+                <button type="button" class="resume-reading-btn" id="resume-reading-btn" title="Tiếp tục đọc">
+                  <span class="resume-reading-btn-text" id="resume-reading-btn-text">📖 Tiếp tục đọc</span>
                 </button>
               </div>
+
+              <!-- Biểu đồ chuỗi hoạt động học tập theo tháng (GitHub Contribution Style) -->
+              <section class="activity-heatmap-card" id="monthly-activity-card" role="region" aria-label="Biểu đồ tần suất học tập trong tháng">
+                <div class="activity-heatmap-header">
+                  <div class="activity-header-title-group">
+                    <span class="activity-header-kicker">Biểu đồ duy trì thói quen tự học</span>
+                    <h2 class="activity-month-summary" id="activity-month-summary">0 hoạt động học tập trong Tháng 12/2026</h2>
+                  </div>
+
+                  <div class="activity-month-nav" role="group" aria-label="Chuyển đổi tháng hiển thị">
+                    <button type="button" class="btn btn-secondary btn-sm activity-nav-btn" id="activity-prev-month-btn" aria-label="Xem tháng trước">
+                      ‹ Tháng trước
+                    </button>
+                    <span class="activity-current-month-label" id="activity-current-month-label" aria-live="polite">Tháng 12/2026</span>
+                    <button type="button" class="btn btn-secondary btn-sm activity-nav-btn" id="activity-next-month-btn" aria-label="Xem tháng sau">
+                      Tháng sau ›
+                    </button>
+                  </div>
+                </div>
+
+                <div class="activity-heatmap-body">
+                  <div class="activity-calendar-panel">
+                    <div class="activity-weekdays-row" aria-hidden="true">
+                      <span>T2</span>
+                      <span>T3</span>
+                      <span>T4</span>
+                      <span>T5</span>
+                      <span>T6</span>
+                      <span>T7</span>
+                      <span>CN</span>
+                    </div>
+                    <div class="activity-calendar-grid" id="activity-calendar-grid" role="grid" aria-label="Lịch tần suất học tập theo ngày trong tháng"></div>
+                  </div>
+
+                  <div class="activity-side-summary">
+                    <div class="activity-mini-stats">
+                      <div class="activity-mini-stat-box">
+                        <span class="activity-mini-stat-label">Tổng trong tháng</span>
+                        <strong class="activity-mini-stat-val" id="activity-stat-month-total">0 hoạt động</strong>
+                      </div>
+                      <div class="activity-mini-stat-box">
+                        <span class="activity-mini-stat-label">Số ngày đã học</span>
+                        <strong class="activity-mini-stat-val" id="activity-stat-active-days">0 ngày</strong>
+                      </div>
+                      <div class="activity-mini-stat-box">
+                        <span class="activity-mini-stat-label">Cao nhất 1 ngày</span>
+                        <strong class="activity-mini-stat-val" id="activity-stat-best-day">0 hoạt động</strong>
+                      </div>
+                    </div>
+
+                    <div class="activity-selected-day-bar" id="activity-selected-day-detail" aria-live="polite">
+                      Di chuột hoặc chạm vào ô ngày để xem chi tiết số hoạt động học tập.
+                    </div>
+
+                    <div class="activity-legend-row" aria-label="Thang màu mức độ hoạt động">
+                      <span class="activity-legend-label">Ít</span>
+                      <span class="activity-legend-swatch level-0" title="0 hoạt động"></span>
+                      <span class="activity-legend-swatch level-1" title="1–2 hoạt động"></span>
+                      <span class="activity-legend-swatch level-2" title="3–5 hoạt động"></span>
+                      <span class="activity-legend-swatch level-3" title="6–9 hoạt động"></span>
+                      <span class="activity-legend-swatch level-4" title="Từ 10 hoạt động trở lên"></span>
+                      <span class="activity-legend-label">Nhiều</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
 
               <!-- Hàng 4 Thẻ Thống Kê -->
               <div class="overview-stats-grid">

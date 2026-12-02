@@ -68,7 +68,10 @@ service cloud.firestore {
               && request.resource.data.pdfPage >= 1)
             || (doc_id == 'streak'
               && request.resource.data.currentStreak is number
-              && request.resource.data.currentStreak >= 0)
+              && request.resource.data.currentStreak >= 0
+              && (!('dailyActivityMap' in request.resource.data)
+                || (request.resource.data.dailyActivityMap is map
+                  && request.resource.data.dailyActivityMap.size() <= 1500)))
             || (doc_id == 'flashcards_state'
               && request.resource.data.cardsStatus is map
               && request.resource.data.cardsStatus.size() <= 300)

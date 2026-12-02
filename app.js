@@ -153,6 +153,14 @@ let studyStreakState = {
   todayQuizCount: 0
 };
 
+/* Trạng thái Biểu đồ chuỗi hoạt động theo tháng (GitHub Contribution Style) */
+const DAILY_ACTIVITY_STORAGE_KEY = "triethoc_daily_activity";
+const DAILY_ACTIVITY_UID_KEY = "triethoc_daily_activity_uid";
+let dailyActivityMap = {}; // { "YYYY-MM-DD": count }
+let activityViewYear = new Date().getFullYear();
+let activityViewMonth = new Date().getMonth(); // 0..11
+let activitySelectedDateKey = "";
+
 let activeStudentUser = null;
 let studentProgressMap = {};
 let completedLessons = new Set();
@@ -682,7 +690,7 @@ function renderRoadmapChapters() {
         }).join("")
       : "<li>• Đang cập nhật chuyên đề cho chương này</li>";
 
-    const btnClass = (idx === 1) ? "btn btn-primary btn-sm select-chapter-shortcut" : "btn btn-secondary btn-sm select-chapter-shortcut";
+    const btnClass = "btn btn-primary btn-sm chapter-start-btn select-chapter-shortcut";
 
     return (
       '<article class="chapter-overview-card">' +
@@ -3623,6 +3631,7 @@ function getLastReadingStorageKey(uid) {
 function renderResumeReadingBanner() {
   const bannerEl = document.getElementById("resume-reading-banner");
   const btnEl = document.getElementById("resume-reading-btn");
+  const btnTextEl = document.getElementById("resume-reading-btn-text");
   const subEl = document.getElementById("resume-reading-subtext");
   if (!bannerEl || !btnEl) return;
 
@@ -3649,7 +3658,11 @@ function renderResumeReadingBanner() {
     }
   }
 
-  btnEl.textContent = iconPrefix + " Tiếp tục đọc " + badge + " — " + title + " (" + modeSuffix + ")";
+  const fullBtnLabel = iconPrefix + " Tiếp tục đọc " + badge + " — " + title + " (" + modeSuffix + ")";
+  (btnTextEl || btnEl).textContent = fullBtnLabel;
+  btnEl.title = fullBtnLabel;
+  btnEl.setAttribute("aria-label", fullBtnLabel);
+
   if (subEl && lastReadingState.updatedAtClientISO) {
     const dtStr = new Date(lastReadingState.updatedAtClientISO).toLocaleString("vi-VN");
     subEl.textContent = "Lần xem gần nhất: " + dtStr + " • Bấm để mở đúng loại học liệu và trang đang đọc dở.";
@@ -4236,6 +4249,208 @@ function getStreakStorageKey(uid) {
   return "triet_hoc_streak_" + (uid || "guest");
 }
 
+function getScopedDailyActivityStorageKey(uid) {
+  return DAILY_ACTIVITY_STORAGE_KEY + "_" + (uid || "guest");
+}
+
+function sanitizeDailyActivityMap(rawObj) {
+  const clean = {};
+  if (!rawObj || typeof rawObj !== "object") return clean;
+  const dateKeyPattern = /^\d{4}-\d{2}-\d{2}$/;
+  const validKeys = Object.keys(rawObj)
+    .filter(function (k) {
+      if (!dateKeyPattern.test(k)) return false;
+      const num = Math.floor(Number(rawObj[k]) || 0);
+      return num > 0;
+    })
+    .sort()
+    .reverse()
+    .slice(0, 1200);
+
+  validKeys.forEach(function (k) {
+    clean[k] = Math.floor(Number(rawObj[k]) || 0);
+  });
+  return clean;
+}
+
+function mergeDailyActivityMaps(mapA, mapB) {
+  const merged = Object.assign({}, sanitizeDailyActivityMap(mapA));
+  const cleanB = sanitizeDailyActivityMap(mapB);
+  Object.keys(cleanB).forEach(function (dateKey) {
+    merged[dateKey] = Math.max(Number(merged[dateKey]) || 0, cleanB[dateKey]);
+  });
+  return sanitizeDailyActivityMap(merged);
+}
+
+function readLocalDailyActivityMap(uid) {
+  let result = {};
+  if (uid) {
+    try {
+      const scopedRaw = localStorage.getItem(getScopedDailyActivityStorageKey(uid));
+      if (scopedRaw) {
+        result = sanitizeDailyActivityMap(JSON.parse(scopedRaw));
+      }
+    } catch (e) {}
+  }
+
+  try {
+    const ownerUid = localStorage.getItem(DAILY_ACTIVITY_UID_KEY) || "";
+    if (!uid || !ownerUid || ownerUid === uid) {
+      const sharedRaw = localStorage.getItem(DAILY_ACTIVITY_STORAGE_KEY);
+      if (sharedRaw) {
+        result = mergeDailyActivityMaps(result, JSON.parse(sharedRaw));
+      }
+    }
+  } catch (e) {}
+
+  return result;
+}
+
+function writeLocalDailyActivityMap(uid, mapObj) {
+  const cleanMap = sanitizeDailyActivityMap(mapObj);
+  try {
+    localStorage.setItem(DAILY_ACTIVITY_STORAGE_KEY, JSON.stringify(cleanMap));
+    localStorage.setItem(DAILY_ACTIVITY_UID_KEY, uid || "");
+    if (uid) {
+      localStorage.setItem(getScopedDailyActivityStorageKey(uid), JSON.stringify(cleanMap));
+    }
+  } catch (e) {}
+}
+
+function getActivityHeatLevel(count) {
+  const n = Math.max(0, Number(count) || 0);
+  if (n <= 0) return 0;
+  if (n <= 2) return 1;
+  if (n <= 5) return 2;
+  if (n <= 9) return 3;
+  return 4;
+}
+
+function formatVietnameseActivityTooltip(year, monthIndex, dayNum, count) {
+  const d = new Date(year, monthIndex, dayNum);
+  const dayNames = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+  return (
+    dayNames[d.getDay()] +
+    ", " +
+    String(dayNum).padStart(2, "0") +
+    "/" +
+    String(monthIndex + 1).padStart(2, "0") +
+    "/" +
+    year +
+    ": " +
+    count +
+    " hoạt động"
+  );
+}
+
+function renderMonthlyActivityHeatmap() {
+  const gridEl = document.getElementById("activity-calendar-grid");
+  const summaryEl = document.getElementById("activity-month-summary");
+  const monthLabelEl = document.getElementById("activity-current-month-label");
+  const nextBtnEl = document.getElementById("activity-next-month-btn");
+  const statTotalEl = document.getElementById("activity-stat-month-total");
+  const statDaysEl = document.getElementById("activity-stat-active-days");
+  const statBestEl = document.getElementById("activity-stat-best-day");
+  const detailEl = document.getElementById("activity-selected-day-detail");
+
+  const now = new Date();
+  const todayStr = getLocalDateYYYYMMDD(now);
+  const viewYear = Number(activityViewYear) || now.getFullYear();
+  const viewMonth = (Number(activityViewMonth) >= 0 && Number(activityViewMonth) <= 11)
+    ? Number(activityViewMonth)
+    : now.getMonth();
+
+  const monthStr = String(viewMonth + 1).padStart(2, "0") + "/" + viewYear;
+  if (monthLabelEl) {
+    monthLabelEl.textContent = "Tháng " + monthStr;
+  }
+
+  if (nextBtnEl) {
+    const isAtOrAfterCurrentMonth =
+      viewYear > now.getFullYear() ||
+      (viewYear === now.getFullYear() && viewMonth >= now.getMonth());
+    nextBtnEl.disabled = isAtOrAfterCurrentMonth;
+  }
+
+  const firstDayJs = new Date(viewYear, viewMonth, 1).getDay();
+  const leadingEmpty = (firstDayJs + 6) % 7;
+  const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+  const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+  const trailingEmpty = (7 - ((leadingEmpty + daysInMonth) % 7)) % 7;
+
+  let monthTotal = 0;
+  let activeDays = 0;
+  let bestDayCount = 0;
+  let selectedTooltipForBar = "";
+  let todayTooltipForBar = "";
+  const cellsHtml = [];
+
+  for (let i = 0; i < leadingEmpty; i++) {
+    const prevDayNum = prevMonthDays - leadingEmpty + 1 + i;
+    cellsHtml.push(
+      '<button type="button" class="activity-day-cell is-outside-month" aria-hidden="true" tabindex="-1" disabled>' +
+        prevDayNum +
+      '</button>'
+    );
+  }
+
+  const ymPrefix = viewYear + "-" + String(viewMonth + 1).padStart(2, "0") + "-";
+  for (let day = 1; day <= daysInMonth; day++) {
+    const dateKey = ymPrefix + String(day).padStart(2, "0");
+    const count = Math.max(0, Number(dailyActivityMap[dateKey]) || 0);
+    monthTotal += count;
+    if (count > 0) activeDays += 1;
+    if (count > bestDayCount) bestDayCount = count;
+
+    const level = getActivityHeatLevel(count);
+    const isToday = dateKey === todayStr;
+    const isSelected = dateKey === activitySelectedDateKey;
+    const tooltipText = formatVietnameseActivityTooltip(viewYear, viewMonth, day, count);
+    const safeTooltip = escapeHtml(tooltipText);
+
+    if (isSelected) selectedTooltipForBar = tooltipText;
+    if (isToday) todayTooltipForBar = "Hôm nay — " + tooltipText;
+
+    cellsHtml.push(
+      '<button type="button" role="gridcell" class="activity-day-cell level-' + level +
+        (isToday ? " is-today" : "") +
+        (isSelected ? " is-selected" : "") +
+        '" data-date-key="' + dateKey +
+        '" data-tooltip="' + safeTooltip +
+        '" title="' + safeTooltip +
+        '" aria-label="' + safeTooltip + '">' +
+        day +
+      '</button>'
+    );
+  }
+
+  for (let t = 1; t <= trailingEmpty; t++) {
+    cellsHtml.push(
+      '<button type="button" class="activity-day-cell is-outside-month" aria-hidden="true" tabindex="-1" disabled>' +
+        t +
+      '</button>'
+    );
+  }
+
+  if (gridEl) gridEl.innerHTML = cellsHtml.join("");
+  if (summaryEl) {
+    summaryEl.textContent = monthTotal + " hoạt động học tập trong Tháng " + monthStr;
+  }
+  if (statTotalEl) statTotalEl.textContent = monthTotal + " hoạt động";
+  if (statDaysEl) statDaysEl.textContent = activeDays + " ngày";
+  if (statBestEl) statBestEl.textContent = bestDayCount + " hoạt động";
+
+  if (detailEl) {
+    if (selectedTooltipForBar) {
+      detailEl.textContent = selectedTooltipForBar;
+    } else if (todayTooltipForBar) {
+      detailEl.textContent = todayTooltipForBar;
+    } else {
+      detailEl.textContent = "Di chuột hoặc chạm vào ô ngày để xem chi tiết số hoạt động học tập.";
+    }
+  }
+}
+
 function renderStudyStreakCard() {
   const headlineEl = document.getElementById("study-streak-headline");
   const badgeEl = document.getElementById("study-streak-status-badge");
@@ -4298,8 +4513,11 @@ async function loadStudyStreakForUser(uid) {
     todayLessonsDone: 0,
     todayQuizCount: 0
   };
+  dailyActivityMap = readLocalDailyActivityMap(uid);
+
   if (!uid) {
     renderStudyStreakCard();
+    renderMonthlyActivityHeatmap();
     return;
   }
 
@@ -4328,6 +4546,9 @@ async function loadStudyStreakForUser(uid) {
             todayLessonsDone: Number(data.todayLessonsDone) || 0,
             todayQuizCount: Number(data.todayQuizCount) || 0
           });
+          if (data.dailyActivityMap && typeof data.dailyActivityMap === "object") {
+            dailyActivityMap = mergeDailyActivityMaps(dailyActivityMap, data.dailyActivityMap);
+          }
           try {
             localStorage.setItem(getStreakStorageKey(uid), JSON.stringify(studyStreakState));
           } catch (e) {}
@@ -4338,7 +4559,18 @@ async function loadStudyStreakForUser(uid) {
     console.error("[Study Streak] Không thể tải chuỗi ngày tự học từ Firestore:", err);
   }
 
+  if (
+    studyStreakState.todayDate &&
+    Number(studyStreakState.todayActions) > 0 &&
+    !dailyActivityMap[studyStreakState.todayDate]
+  ) {
+    dailyActivityMap[studyStreakState.todayDate] = Math.max(1, Number(studyStreakState.todayActions) || 0);
+  }
+  dailyActivityMap = sanitizeDailyActivityMap(dailyActivityMap);
+  writeLocalDailyActivityMap(uid, dailyActivityMap);
+
   renderStudyStreakCard();
+  renderMonthlyActivityHeatmap();
 }
 
 /**
@@ -4377,11 +4609,16 @@ async function recordStudyActivityForStreak(activityType, amount) {
     studyStreakState.todayQuizCount = (Number(studyStreakState.todayQuizCount) || 0) + inc;
   }
 
+  dailyActivityMap[todayStr] = (Number(dailyActivityMap[todayStr]) || 0) + 1;
+  dailyActivityMap = sanitizeDailyActivityMap(dailyActivityMap);
+
   renderStudyStreakCard();
+  renderMonthlyActivityHeatmap();
 
   try {
     localStorage.setItem(getStreakStorageKey(uid), JSON.stringify(studyStreakState));
   } catch (e) {}
+  writeLocalDailyActivityMap(uid, dailyActivityMap);
 
   try {
     if (db) {
@@ -4396,6 +4633,7 @@ async function recordStudyActivityForStreak(activityType, amount) {
           todayActions: studyStreakState.todayActions,
           todayLessonsDone: studyStreakState.todayLessonsDone,
           todayQuizCount: studyStreakState.todayQuizCount,
+          dailyActivityMap: dailyActivityMap,
           updatedAt: serverTimestamp()
         },
         { merge: true }
@@ -5317,6 +5555,68 @@ function bindUIEventListeners() {
     resumeBtn.addEventListener("click", handleResumeReadingClick);
   }
 
+  // 8E2. Sự kiện Biểu đồ chuỗi hoạt động theo tháng (GitHub Contribution Style)
+  const activityPrevMonthBtn = document.getElementById("activity-prev-month-btn");
+  const activityNextMonthBtn = document.getElementById("activity-next-month-btn");
+  const activityCalendarGrid = document.getElementById("activity-calendar-grid");
+  const activityDayDetailBar = document.getElementById("activity-selected-day-detail");
+
+  if (activityPrevMonthBtn) {
+    activityPrevMonthBtn.addEventListener("click", function () {
+      if (activityViewMonth === 0) {
+        activityViewMonth = 11;
+        activityViewYear -= 1;
+      } else {
+        activityViewMonth -= 1;
+      }
+      activitySelectedDateKey = "";
+      renderMonthlyActivityHeatmap();
+    });
+  }
+
+  if (activityNextMonthBtn) {
+    activityNextMonthBtn.addEventListener("click", function () {
+      const now = new Date();
+      if (
+        activityViewYear > now.getFullYear() ||
+        (activityViewYear === now.getFullYear() && activityViewMonth >= now.getMonth())
+      ) {
+        return;
+      }
+      if (activityViewMonth === 11) {
+        activityViewMonth = 0;
+        activityViewYear += 1;
+      } else {
+        activityViewMonth += 1;
+      }
+      activitySelectedDateKey = "";
+      renderMonthlyActivityHeatmap();
+    });
+  }
+
+  if (activityCalendarGrid) {
+    activityCalendarGrid.addEventListener("click", function (e) {
+      const cell = e.target.closest(".activity-day-cell[data-date-key]");
+      if (!cell) return;
+      activitySelectedDateKey = cell.getAttribute("data-date-key") || "";
+      activityCalendarGrid.querySelectorAll(".activity-day-cell[data-date-key]").forEach(function (el) {
+        el.classList.toggle("is-selected", el === cell);
+      });
+      if (activityDayDetailBar) {
+        activityDayDetailBar.textContent = cell.getAttribute("data-tooltip") || "";
+      }
+    });
+
+    function previewDayCellDetail(e) {
+      const cell = e.target.closest(".activity-day-cell[data-date-key]");
+      if (!cell || !activityDayDetailBar) return;
+      const tip = cell.getAttribute("data-tooltip");
+      if (tip) activityDayDetailBar.textContent = tip;
+    }
+    activityCalendarGrid.addEventListener("mouseover", previewDayCellDetail);
+    activityCalendarGrid.addEventListener("focusin", previewDayCellDetail);
+  }
+
   const saveNoteBtn = document.getElementById("save-lesson-note-btn");
   const noteTextarea = document.getElementById("lesson-personal-note-input");
   if (saveNoteBtn) {
@@ -5526,6 +5826,7 @@ function bindUIEventListeners() {
    ============================================================================ */
 document.addEventListener("DOMContentLoaded", function () {
   renderCurrentDateFormatted();
+  renderMonthlyActivityHeatmap();
   bindUIEventListeners();
 
   // Khôi phục tab đang mở từ URL Hash ngay khi tải trang (giữ nguyên tab khi nhấn F5)
