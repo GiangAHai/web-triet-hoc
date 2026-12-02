@@ -27,7 +27,7 @@ service cloud.firestore {
         && (!('email' in request.resource.data) || request.resource.data.email is string)
         && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string);
 
-      // 2. Bảo vệ tiến độ tự học từng chương & trạng thái Flashcards: users/{uid}/progress/{chapter_id}
+      // 2. Bảo vệ tiến độ tự học từng chương: users/{uid}/progress/{chapter_id}
       match /progress/{chapter_id} {
         allow read: if isOwner(uid);
         allow create, update: if isOwner(uid)
@@ -53,7 +53,7 @@ service cloud.firestore {
           && request.resource.data.correctCount <= request.resource.data.totalQuestions;
       }
 
-      // 4. Bảo vệ dữ liệu học tập bổ trợ (mistakes, last_reading, streak): users/{uid}/learning_data/{doc_id}
+      // 4. Bảo vệ dữ liệu học tập bổ trợ (mistakes, last_reading, streak, flashcards_state): users/{uid}/learning_data/{doc_id}
       match /learning_data/{doc_id} {
         allow read: if isOwner(uid);
         allow create, update: if isOwner(uid)
@@ -69,6 +69,9 @@ service cloud.firestore {
             || (doc_id == 'streak'
               && request.resource.data.currentStreak is number
               && request.resource.data.currentStreak >= 0)
+            || (doc_id == 'flashcards_state'
+              && request.resource.data.cardsStatus is map
+              && request.resource.data.cardsStatus.size() <= 300)
           );
       }
 

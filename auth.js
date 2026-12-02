@@ -10,7 +10,8 @@
  *      và chuyên đề đã hoàn thành trên Cloud Firestore theo user.uid:
  *      - users/{user.uid}
  *      - users/{user.uid}/progress/{chapter_id}
- *   4. Hiển thị thông báo trạng thái thân thiện (#firebase-toast-banner).
+ *   4. Cấp Firebase ID Token tươi (getFreshFirebaseIdToken) để gọi /api/ai an toàn.
+ *   5. Hiển thị thông báo trạng thái thân thiện (#firebase-toast-banner).
  * ============================================================================
  */
 
@@ -223,7 +224,9 @@ export async function fetchStudentProgress(uid) {
 
     const progressMap = {};
     querySnapshot.forEach(function (docSnap) {
-      progressMap[docSnap.id] = docSnap.data();
+      if (docSnap.id !== "flashcards_state") {
+        progressMap[docSnap.id] = docSnap.data();
+      }
     });
 
     return progressMap;
@@ -238,9 +241,10 @@ export async function fetchStudentProgress(uid) {
  *     Document: users/{uid}/progress/{chapterId}
  *     - Không cộng dồn attempts ảo trên từng câu đơn lẻ khi truyền incrementAttempt: false.
  *     - Không ghi đè các trường điểm Tự luận AI (lastEssayScore, highestEssayScore).
+ *     - Mặc định lưu ngầm (silentToast: true) khi chấm từng câu lẻ để không bắn Toast gây nhiễu.
  * @param {string} uid - Firebase user.uid
  * @param {string} chapterId - Mã chương ("chuong_1", "chuong_2", "chuong_3")
- * @param {Object} quizResult - { correctCount, totalQuestions, chapterTitle, incrementAttempt? }
+ * @param {Object} quizResult - { correctCount, totalQuestions, chapterTitle, incrementAttempt?, showToast? }
  * @returns {Promise<Object|null>} Dữ liệu đã lưu hoặc null nếu lỗi
  */
 export async function saveQuizProgressToFirestore(uid, chapterId, quizResult) {
@@ -257,6 +261,7 @@ export async function saveQuizProgressToFirestore(uid, chapterId, quizResult) {
     const accuracyPercent = Math.min(100, Math.round((clampedCorrect / totalQuestions) * 100));
     const shouldIncrementAttempt =
       typeof safeResult.incrementAttempt === "boolean" ? safeResult.incrementAttempt : true;
+    const shouldShowToast = Boolean(safeResult.showToast);
 
     const progressDocRef = doc(db, "users", uid, "progress", chapterId);
     const existingSnap = await getDoc(progressDocRef);
@@ -298,10 +303,13 @@ export async function saveQuizProgressToFirestore(uid, chapterId, quizResult) {
     };
 
     await setDoc(progressDocRef, payloadToSave, { merge: true });
-    showFriendlyBanner(
-      "✓ Đã đồng bộ điểm trắc nghiệm " + scoreOutOf10.toFixed(1) + "/10 lên đám mây!",
-      "success"
-    );
+
+    if (shouldShowToast) {
+      showFriendlyBanner(
+        "✓ Đã đồng bộ điểm trắc nghiệm " + scoreOutOf10.toFixed(1) + "/10 lên đám mây!",
+        "success"
+      );
+    }
 
     return Object.assign({}, oldData, payloadToSave);
   } catch (error) {
@@ -359,7 +367,7 @@ export async function saveEssayProgressToFirestore(uid, chapterId, essayResult) 
 
     await setDoc(progressDocRef, payloadToSave, { merge: true });
     showFriendlyBanner(
-      "✓ Đã đồng bộ điểm Tự luận AI " + essayScore10.toFixed(1) + "/10 lên đám mây!",
+      "✓ Đã đồng bộ điểm Tự luận " + essayScore10.toFixed(1) + "/10 lên đám mây!",
       "success"
     );
 
@@ -424,4 +432,22 @@ export async function saveCompletedLessonsToFirestore(uid, chapterId, chapterTit
  */
 export function getCurrentUser() {
   return currentAuthenticatedUser || (auth ? auth.currentUser : null);
+}
+
+/**
+ * 8. Trả về Firebase ID Token hợp lệ của người dùng hiện tại để xác thực với /api/ai
+ * @param {boolean} [forceRefresh=false]
+ * @returns {Promise<string|null>}
+ */
+export async function getFreshFirebaseIdToken(forceRefresh = false) {
+  const user = getCurrentUser();
+  if (!user || typeof user.getIdToken !== "function") {
+    return null;
+  }
+  try {
+    return await user.getIdToken(Boolean(forceRefresh));
+  } catch (err) {
+    console.error("[Auth Error] Không thể lấy Firebase ID Token:", err);
+    return null;
+  }
 }

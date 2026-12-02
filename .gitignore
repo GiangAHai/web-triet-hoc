@@ -1,0 +1,20 @@
+# Thư mục tài nguyên thô & media nặng (không đẩy lên Cloudflare Pages)
+2_Video_Youtube/
+3_Anh_Mindmap/
+4_Trac_nghiem/
+01_GiaoTrinh/
+
+# Biến môi trường cục bộ & khóa bí mật Wrangler / Cloudflare
+.dev.vars
+.env
+.env.*
+.wrangler/
+
+# File tạm hệ điều hành & trình soạn thảo
+.DS_Store
+Thumbs.db
+Desktop.ini
+*.tmp
+*.bak
+*.swp
+*~

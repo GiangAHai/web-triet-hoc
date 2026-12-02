@@ -78,6 +78,9 @@
       </div>
     </aside>
 
+    <!-- Lớp phủ nền mờ đóng Sidebar trên Mobile -->
+    <div class="sidebar-mobile-backdrop" id="sidebar-mobile-backdrop" aria-hidden="true"></div>
+
     <!-- KHU VỰC BÊN PHẢI (THANH HEADER MỎNG + MAIN CANVAS #F8FAFC) -->
     <div class="edtech-main-area">
       <header class="edtech-top-header">
@@ -100,10 +103,11 @@
               type="text"
               id="global-instant-search-input"
               class="header-search-input"
-              placeholder="Tìm nhanh khái niệm, chuyên đề, câu hỏi..."
+              placeholder="Tìm nhanh khái niệm, chuyên đề, câu hỏi... (Ctrl+K)"
               autocomplete="off"
               aria-label="Tìm nhanh khái niệm, chuyên đề, câu hỏi"
             />
+            <kbd class="header-search-kbd" id="header-search-kbd-hint" aria-hidden="true">Ctrl K</kbd>
             <button type="button" class="header-search-clear-btn" id="global-search-clear-btn" aria-label="Xóa từ khóa">✕</button>
           </div>
           <div class="global-search-dropdown" id="global-search-dropdown" role="listbox" aria-label="Kết quả tìm kiếm nhanh"></div>
@@ -605,17 +609,7 @@
                       <div class="essay-keywords-row" id="essay-active-keywords-row"></div>
                     </div>
 
-                    <!-- Khung nhập API Key tùy chọn & Bài làm sinh viên -->
-                    <div class="essay-api-key-row">
-                      <label for="gemini-api-key-input" class="essay-field-label">Gemini API Key (Tùy chọn):</label>
-                      <input
-                        type="password"
-                        id="gemini-api-key-input"
-                        class="essay-api-key-input"
-                        placeholder="Để trống sẽ tự động chấm bằng Rubric từ khóa &amp; cấu trúc học thuật tích hợp"
-                      />
-                    </div>
-
+                    <!-- Khung nhập Bài làm tự luận của sinh viên (AI Serverless tự động, không cần nhập API Key) -->
                     <label for="essay-student-answer" class="essay-field-label" style="display:block;margin-top:0.5rem;">Bài làm tự luận của bạn:</label>
                     <textarea
                       id="essay-student-answer"
@@ -623,9 +617,9 @@
                       placeholder="Trình bày bài phân tích tự luận của bạn tại đây (nêu khái niệm, phân tích luận điểm biện chứng và rút ra ý nghĩa phương pháp luận / liên hệ thực tiễn)..."
                     ></textarea>
 
-                    <!-- Thanh công cụ Chấm điểm AI/Rubric & Xem/Ẩn đáp án chuẩn -->
+                    <!-- Thanh công cụ Chấm điểm AI & Xem/Ẩn đáp án chuẩn -->
                     <div class="essay-actions-bar">
-                      <span class="essay-save-hint">✓ Điểm tự luận lưu riêng trên tài khoản học tập (không ghi đè điểm trắc nghiệm).</span>
+                      <span class="essay-save-hint">✓ Chấm tự động bằng Gemini AI đối chiếu Đáp án chuẩn • Lưu riêng điểm tự luận trên tài khoản.</span>
 
                       <div class="essay-action-buttons">
                         <button
@@ -638,7 +632,7 @@
                           📖 Xem đáp án chuẩn
                         </button>
                         <button type="button" class="btn btn-primary" id="grade-essay-ai-btn">
-                          ✨ Chấm điểm bằng AI / Rubric
+                          ✨ Chấm điểm Tự luận bằng AI
                         </button>
                       </div>
                     </div>
@@ -706,12 +700,16 @@
                   <div class="mock-exam-sticky-bar">
                     <div style="display:flex;align-items:center;gap:0.85rem;flex-wrap:wrap;">
                       <div class="mock-timer-badge" id="mock-exam-timer" aria-live="polite">⏱️ 45:00</div>
-                      <div style="font-size:0.88rem;font-weight:700;color:var(--text-main);">
-                        Đã chọn: <span id="mock-exam-answered-count" style="color:var(--color-primary-active);">0 / 30</span> câu
+                      <div style="font-size:0.86rem;font-weight:700;color:var(--text-main);">
+                        Đã chọn: <span id="mock-exam-answered-count" style="color:var(--color-primary-active);">0 / 30</span>
+                        <span style="margin-left:0.55rem;color:var(--color-gold);">• 🚩 Xem lại: <span id="mock-exam-flagged-count">0</span></span>
                       </div>
                     </div>
 
-                    <div style="display:flex;align-items:center;gap:0.6rem;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:0.55rem;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-secondary btn-sm mock-mobile-palette-trigger" id="open-mock-drawer-btn">
+                        📋 Bảng số câu
+                      </button>
                       <button type="button" class="btn btn-primary btn-sm" id="submit-mock-exam-btn">
                         ✅ Nộp bài &amp; Chấm điểm
                       </button>
@@ -722,16 +720,35 @@
                     <!-- Danh sách câu hỏi thi thử -->
                     <div id="mock-exam-questions-container" class="quiz-questions-list"></div>
 
-                    <!-- Bảng danh sách số câu (Question Palette) -->
+                    <!-- Bảng danh sách số câu (Question Palette trên Desktop) -->
                     <aside class="mock-palette-card" aria-label="Bảng danh sách số câu hỏi">
                       <div style="font-size:0.88rem;font-weight:800;color:var(--color-primary);">Bảng câu hỏi</div>
                       <p style="font-size:0.76rem;color:var(--text-muted);margin-top:0.15rem;">Bấm vào số câu để nhảy nhanh</p>
                       <div class="mock-palette-grid" id="mock-exam-palette-grid"></div>
                       <div class="mock-palette-legend">
                         <span><strong style="color:var(--color-primary-active);">■</strong> Đã chọn</span>
+                        <span><strong style="color:var(--color-gold);">■</strong> Xem lại</span>
                         <span><strong style="color:#CBD5E1;">■</strong> Chưa làm</span>
                       </div>
                     </aside>
+                  </div>
+
+                  <!-- Bottom Drawer Bảng số câu hỏi dành cho màn hình Mobile / Tablet (< 960px) -->
+                  <div class="mock-drawer-backdrop" id="mock-drawer-backdrop" aria-hidden="true"></div>
+                  <div class="mock-bottom-drawer" id="mock-bottom-drawer" role="dialog" aria-label="Bảng câu hỏi trên di động">
+                    <div class="mock-drawer-header">
+                      <div>
+                        <div style="font-size:0.92rem;font-weight:800;color:var(--color-primary);">Bảng điều hướng số câu hỏi</div>
+                        <div style="font-size:0.75rem;color:var(--text-muted);">Chạm số câu để cuộn tới ngay • Viền vàng: Đang cắm cờ xem lại</div>
+                      </div>
+                      <button type="button" class="btn btn-secondary btn-sm" id="close-mock-drawer-btn">Đóng ✕</button>
+                    </div>
+                    <div class="mock-palette-grid" id="mock-exam-drawer-palette-grid"></div>
+                    <div class="mock-palette-legend">
+                      <span><strong style="color:var(--color-primary-active);">■</strong> Đã chọn</span>
+                      <span><strong style="color:var(--color-gold);">■</strong> Xem lại</span>
+                      <span><strong style="color:#CBD5E1;">■</strong> Chưa làm</span>
+                    </div>
                   </div>
                 </div>
 
@@ -750,6 +767,14 @@
                       <button type="button" class="btn btn-outline-light" id="new-mock-exam-btn">
                         🔄 Làm đề thi mới
                       </button>
+                    </div>
+                  </div>
+
+                  <div class="mock-review-filter-bar" id="mock-review-filter-bar">
+                    <span style="font-size:0.84rem;font-weight:700;color:var(--text-secondary);">Chế độ xem chữa bài chi tiết:</span>
+                    <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                      <button type="button" class="btn btn-primary btn-sm mock-review-filter-btn" data-mock-review-filter="all" id="mock-review-btn-all">Tất cả câu</button>
+                      <button type="button" class="btn btn-secondary btn-sm mock-review-filter-btn" data-mock-review-filter="wrong" id="mock-review-btn-wrong">❌ Chỉ xem câu làm sai</button>
                     </div>
                   </div>
 
@@ -805,7 +830,7 @@
                             <span class="flashcard-status-pill is-review" id="fc-front-status-pill">🔄 Cần ôn lại</span>
                           </div>
                           <h3 class="flashcard-front-title" id="fc-front-title">Đang tải thẻ ghi nhớ...</h3>
-                          <span class="flashcard-flip-hint">👆 Bấm vào thẻ hoặc nhấn phím Space để xem định nghĩa &amp; ý nghĩa phương pháp luận</span>
+                          <span class="flashcard-flip-hint">👆 Chạm/Space lật thẻ • Vuốt ngang hoặc ←/→ chuyển thẻ • Phím 1/2 đánh giá nhanh</span>
                         </div>
 
                         <!-- MẶT SAU -->
@@ -841,10 +866,10 @@
                     <!-- 2 Nút tự đánh giá tiến độ ghi nhớ -->
                     <div class="flashcard-self-assess-bar">
                       <button type="button" class="btn btn-success" id="fc-mark-mastered-btn" style="min-width:170px;">
-                        ✅ Đã thuộc
+                        ✅ Đã thuộc (Phím 1)
                       </button>
                       <button type="button" class="btn btn-secondary" id="fc-mark-review-btn" style="min-width:170px;">
-                        🔄 Ôn lại sau
+                        🔄 Ôn lại sau (Phím 2)
                       </button>
                     </div>
                   </div>
@@ -909,55 +934,70 @@
     </div>
   </div>
 
-  <!-- Điểm neo cho Trợ giảng AI Coze -->
-  <div id="ai-chat-container"></div>
+  <!-- WIDGET TRỢ GIẢNG AI NỘI BỘ BÁM SÁT NGỮ CẢNH BÀI HỌC -->
+  <div id="ai-chat-container" class="ai-tutor-widget">
+    <div class="ai-tutor-panel" id="ai-tutor-panel" role="dialog" aria-label="Trợ giảng AI Triết học Mác - Lênin" aria-hidden="true">
+      <div class="ai-tutor-header">
+        <div class="ai-tutor-header-info">
+          <div class="ai-tutor-avatar" aria-hidden="true">Φ</div>
+          <div class="ai-tutor-title-group">
+            <span class="ai-tutor-title">Trợ giảng AI Triết học</span>
+            <span class="ai-tutor-context-badge" id="ai-tutor-context-badge">Đang bám sát: Chuyên đề 1</span>
+          </div>
+        </div>
+        <div class="ai-tutor-header-actions">
+          <button type="button" class="ai-tutor-icon-btn" id="ai-tutor-clear-btn" title="Làm mới cuộc trò chuyện" aria-label="Xóa lịch sử trò chuyện hiện tại">
+            ↻
+          </button>
+          <button type="button" class="ai-tutor-icon-btn" id="ai-tutor-close-btn" title="Thu gọn khung chat" aria-label="Thu gọn Trợ giảng AI">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <div class="ai-tutor-messages" id="ai-tutor-messages" aria-live="polite"></div>
+
+      <div class="ai-tutor-chips" id="ai-tutor-chips" aria-label="Gợi ý câu hỏi nhanh">
+        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Tóm tắt dễ hiểu mục đang học">
+          ✨ Tóm tắt dễ hiểu mục đang học
+        </button>
+        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cho ví dụ thực tiễn Việt Nam">
+          🇻🇳 Cho ví dụ thực tiễn Việt Nam
+        </button>
+        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Hỏi thử tôi 1 câu vận dụng">
+          🎯 Hỏi thử tôi 1 câu vận dụng
+        </button>
+      </div>
+
+      <form class="ai-tutor-input-bar" id="ai-tutor-form">
+        <textarea
+          id="ai-tutor-input"
+          class="ai-tutor-textarea"
+          rows="1"
+          maxlength="2000"
+          placeholder="Nhập câu hỏi triết học về bài đang mở..."
+          aria-label="Nhập câu hỏi gửi Trợ giảng AI"
+        ></textarea>
+        <button type="submit" class="ai-tutor-send-btn" id="ai-tutor-send-btn" aria-label="Gửi câu hỏi">
+          Gửi ↑
+        </button>
+      </form>
+    </div>
+
+    <button
+      type="button"
+      class="ai-tutor-fab"
+      id="ai-tutor-fab-btn"
+      aria-expanded="false"
+      aria-controls="ai-tutor-panel"
+      aria-label="Mở Trợ giảng AI Triết học Mác - Lênin"
+    >
+      <span class="ai-tutor-fab-emblem" aria-hidden="true">✨</span>
+      <span class="ai-tutor-fab-label">Trợ giảng AI</span>
+    </button>
+  </div>
 
   <!-- Kết nối ES Module với ./app.js (tự động import ./firebase-config.js và ./auth.js) -->
   <script type="module" src="./app.js"></script>
-
-  <!-- MÃ NHÚNG COZE WEB SDK -->
-  <script src="https://sf-cdn.coze.com/obj/unpkg-va/flow-platform/chat-app-sdk/1.1.0-beta.0/libs/oversea/index.js"></script>
-  <script>
-    document.addEventListener("DOMContentLoaded", function () {
-      /**
-       * CẢNH BÁO BẢO MẬT (SECURITY WARNING):
-       * Tuyệt đối KHÔNG đặt trực tiếp chuỗi Personal Access Token thật vào mã nguồn công khai trên GitHub.
-       * Vui lòng thu hồi (revoke) mọi token cũ đã từng lộ trên Coze Console.
-       * Chỉ cấp token hợp lệ qua biến cấu hình cục bộ hoặc dịch vụ cấp phát token tạm thời khi sử dụng.
-       */
-      var COZE_PAT_TOKEN = "";
-      var hasValidCozeToken =
-        typeof COZE_PAT_TOKEN === "string" &&
-        COZE_PAT_TOKEN.trim() !== "" &&
-        COZE_PAT_TOKEN.indexOf("YOUR_") === -1;
-
-      if (!hasValidCozeToken || !window.CozeWebSDK) {
-        return;
-      }
-
-      try {
-        new window.CozeWebSDK.WebChatClient({
-          config: {
-            bot_id: "7703178771137855493"
-          },
-          componentProps: {
-            title: "Trợ giảng AI Triết học Mác - Lênin",
-            layout: "pc",
-            width: 380,
-            el: document.getElementById("ai-chat-container")
-          },
-          auth: {
-            type: "token",
-            token: COZE_PAT_TOKEN,
-            onRefreshToken: function () {
-              return COZE_PAT_TOKEN;
-            }
-          }
-        });
-      } catch (err) {
-        console.error("[Coze SDK Error] Không thể khởi tạo Trợ giảng AI Coze:", err);
-      }
-    });
-  </script>
 </body>
 </html>

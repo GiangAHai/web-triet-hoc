@@ -3,100 +3,51 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Phòng Luyện Tập Tư Duy | E-Learning Triết Học Mác - Lênin</title>
-  <!-- Google Fonts: Merriweather (Học thuật) & Be Vietnam Pro (Hiện đại) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Merriweather:ital,wght@0,700;1,400&display=swap" rel="stylesheet">
-  <!-- Dùng chung hệ thống thiết kế từ ./style.css -->
-  <link rel="stylesheet" href="./style.css">
+  <meta http-equiv="refresh" content="0; url=./dashboard.html#practice">
+  <title>Đang chuyển hướng tới Phòng Luyện Tập | E-Learning Triết Học Mác - Lênin</title>
+  <script>
+    window.location.replace("./dashboard.html#practice");
+  </script>
+  <style>
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background-color: #F8FAFC;
+      color: #0F172A;
+      padding: 1.5rem;
+      text-align: center;
+    }
+    .redirect-card {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 16px;
+      padding: 1.75rem 2rem;
+      max-width: 440px;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+    }
+    .redirect-card a {
+      display: inline-block;
+      margin-top: 0.85rem;
+      padding: 0.55rem 1.15rem;
+      border-radius: 10px;
+      background-color: #2563EB;
+      color: #FFFFFF;
+      font-weight: 600;
+      text-decoration: none;
+    }
+  </style>
 </head>
 <body>
-  <div class="topbar-academic">
-    <div class="container topbar-inner">
-      <span class="topbar-badge">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
-        Học phần Lý luận Chính trị • Phòng Luyện Tập Tư Duy (quiz.html)
-      </span>
-      <div class="topbar-meta">
-        <span>Nguồn dữ liệu: <strong>data.json (Fetch API)</strong></span>
-        <span>•</span>
-        <span>Module: <strong>quiz.js</strong></span>
-      </div>
-    </div>
+  <div class="redirect-card">
+    <h1 style="font-size:1.1rem;margin:0 0 0.45rem;">Đang mở Phòng luyện tập Triết học Mác - Lênin...</h1>
+    <p style="font-size:0.88rem;color:#475569;margin:0;">
+      Toàn bộ Trắc nghiệm, 66 câu Tự luận AI, Thi thử 45 phút và Flashcards đã được tích hợp đồng bộ tại trang học tập chính.
+    </p>
+    <a href="./dashboard.html#practice">Bấm vào đây nếu trình duyệt chưa tự chuyển trang →</a>
   </div>
-
-  <header class="site-header">
-    <div class="container navbar">
-      <a href="./index.html" class="brand-logo">
-        <div class="brand-emblem" aria-hidden="true">Φ</div>
-        <div class="brand-text">
-          <span class="brand-title">Triết Học Mác - Lênin</span>
-          <span class="brand-subtitle">Phòng Luyện Tập Tư Duy &amp; Tự Đánh Giá</span>
-        </div>
-      </a>
-
-      <nav class="nav-menu" style="display: flex; position: static; flex-direction: row; border: none; box-shadow: none; padding: 0;">
-        <a href="./index.html" class="nav-link">← Quay lại Trang chủ &amp; Học liệu</a>
-        <a href="#luyen-tap" class="nav-link active">Phòng luyện tập tư duy</a>
-      </nav>
-    </div>
-  </header>
-
-  <main>
-    <!-- ====================================================================
-         PHẦN 3: PHÒNG LUYỆN TẬP TƯ DUY (TRẮC NGHIỆM TRIẾT HỌC - quiz.html)
-         ==================================================================== -->
-    <section id="luyen-tap" class="quiz-section">
-      <div class="container">
-        <div class="quiz-scoreboard-banner">
-          <div class="quiz-scoreboard-info">
-            <span class="academic-badge">Phòng Luyện Tập Tư Duy • Fetch API &amp; JSON</span>
-            <h2>Trắc nghiệm Vận dụng Triết học Mác - Lênin</h2>
-            <p>
-              Chọn phương án trả lời và ấn <strong>"Kiểm tra"</strong>. Hệ thống sẽ hiển thị màu <strong>Xanh (Đúng)</strong>, <strong>Đỏ (Sai)</strong> và bung lời giải thích học thuật chi tiết cho từng phương án.
-            </p>
-          </div>
-
-          <div class="quiz-stats-pills">
-            <div class="quiz-stat-box">
-              <span class="quiz-stat-label">Ngân hàng mẫu</span>
-              <span class="quiz-stat-number" id="quiz-stat-total">2 câu</span>
-            </div>
-            <div class="quiz-stat-box">
-              <span class="quiz-stat-label">Đã kiểm tra</span>
-              <span class="quiz-stat-number" id="quiz-stat-answered">0/2 câu</span>
-            </div>
-            <div class="quiz-stat-box">
-              <span class="quiz-stat-label">Số câu đúng</span>
-              <span class="quiz-stat-number" id="quiz-stat-correct">0/2 đúng</span>
-            </div>
-            <button type="button" class="btn btn-outline-light btn-sm" id="reset-all-quiz-btn">
-              ↻ Làm lại từ đầu
-            </button>
-          </div>
-        </div>
-
-        <!-- Vùng chứa danh sách câu hỏi được render động từ data.json qua quiz.js -->
-        <div class="quiz-questions-list" id="quiz-questions-container" aria-live="polite"></div>
-      </div>
-    </section>
-
-  </main>
-
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-bottom" style="padding-top: 0;">
-        <span>© 2026 Dự án E-Learning Triết học Mác - Lênin • Trang Phòng Luyện Tập Tư Duy (quiz.html)</span>
-        <span>Tích hợp Fetch API đọc data.json &amp; Giải thích chi tiết Đúng/Sai</span>
-      </div>
-    </div>
-  </footer>
-
-  <!-- Thẻ chờ nhúng Coze Web SDK -->
-  <div id="ai-chat-container"></div>
-
-  <!-- Nhúng file logic trắc nghiệm ./quiz.js -->
-  <script src="./quiz.js"></script>
 </body>
 </html>
