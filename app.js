@@ -130,6 +130,7 @@ let aiMistakeExplanationsCache = {};
 let searchKeyboardActiveIdx = -1;
 let fcTouchStartX = 0;
 let fcTouchStartY = 0;
+let overviewRoadmapAnimRafId = null;
 
 /* Trạng thái Tính năng 3: Ngân hàng Câu hay làm sai (Mistake Review) */
 let mistakeQuestionIds = new Set();
@@ -429,6 +430,10 @@ function switchDashboardView(targetViewId, options) {
     }
   }
 
+  if (targetViewId === "view-overview" && !opts.skipRoadmapAnim && getLessonKeys().length > 0) {
+    triggerOverviewRoadmapAnimation();
+  }
+
   updateAiTutorContextBadge();
 }
 
@@ -469,38 +474,183 @@ function syncStudentIdentityUI(user) {
   }
 }
 
+function resolveOverviewInProgressLessonId(lessonKeys) {
+  if (!lessonKeys || lessonKeys.length === 0) return "";
+  if (completedLessons.size >= lessonKeys.length) return "";
+
+  if (
+    lastReadingState &&
+    lastReadingState.lessonId &&
+    LESSONS_DATA[lastReadingState.lessonId] &&
+    !completedLessons.has(lastReadingState.lessonId)
+  ) {
+    return lastReadingState.lessonId;
+  }
+
+  if (
+    currentLessonId &&
+    LESSONS_DATA[currentLessonId] &&
+    !completedLessons.has(currentLessonId)
+  ) {
+    return currentLessonId;
+  }
+
+  for (let i = 0; i < lessonKeys.length; i++) {
+    if (!completedLessons.has(lessonKeys[i])) {
+      return lessonKeys[i];
+    }
+  }
+  return "";
+}
+
+function getShortRoadmapChapterTag(lessonKey, lessonObj) {
+  const chapId = resolveLessonChapterId(lessonKey, lessonObj);
+  if (chapId === "chuong_1") return "Ch.1";
+  if (chapId === "chuong_2") return "Ch.2";
+  if (chapId === "chuong_3") return "Ch.3";
+  return "CĐ";
+}
+
 function renderOverviewPathwayCards() {
   const gridEl = document.getElementById("overview-pathway-grid");
   const headingEl = document.getElementById("overview-pathway-heading");
+  const railNodesEl = document.getElementById("overview-roadmap-nodes");
+  const railInnerEl = document.getElementById("overview-roadmap-rail-inner");
+  const railFillEl = document.getElementById("roadmap-rail-fill");
+  const statusPillEl = document.getElementById("roadmap-rail-status-pill");
   const lessonKeys = getLessonKeys();
+  const totalCount = lessonKeys.length;
 
   if (headingEl) {
-    headingEl.textContent = "Lộ trình " + lessonKeys.length + " Chuyên đề Trọng tâm Giáo trình Bộ GD&ĐT";
+    headingEl.textContent = "Lộ trình " + (totalCount || 10) + " Chuyên đề Trọng tâm Giáo trình Bộ GD&ĐT";
   }
+
+  if (totalCount === 0) return;
+
+  const inProgressId = resolveOverviewInProgressLessonId(lessonKeys);
+  let doneCount = 0;
+  let highestDoneIdx = -1;
+  let currentIdx = -1;
+
+  lessonKeys.forEach(function (key, idx) {
+    if (completedLessons.has(key)) {
+      doneCount += 1;
+      highestDoneIdx = idx;
+    }
+    if (key === inProgressId) {
+      currentIdx = idx;
+    }
+  });
+
+  // Tính bề rộng đích cho thanh tiến độ ngang từ mép trái tới đúng tâm nút bài đã hoàn thành / đang học dở
+  let targetWidthPct = 0;
+  if (doneCount >= totalCount) {
+    targetWidthPct = 100;
+  } else {
+    const reachIdx = Math.max(highestDoneIdx, currentIdx, 0);
+    targetWidthPct = Number((((reachIdx + 0.5) / totalCount) * 100).toFixed(2));
+  }
+
+  if (statusPillEl) {
+    statusPillEl.textContent = doneCount + " / " + totalCount + " chuyên đề hoàn thành";
+  }
+  if (railInnerEl) {
+    railInnerEl.style.setProperty("--roadmap-node-count", String(totalCount));
+  }
+  if (railFillEl) {
+    railFillEl.style.setProperty("--roadmap-target-width", targetWidthPct + "%");
+  }
+
+  if (railNodesEl) {
+    railNodesEl.innerHTML = lessonKeys.map(function (key, idx) {
+      const item = LESSONS_DATA[key] || {};
+      const isDone = completedLessons.has(key);
+      const isCurrent = !isDone && key === inProgressId;
+      const stateClass = isDone ? "is-done" : (isCurrent ? "is-current" : "is-pending");
+      const statusText = isDone ? "Đã hoàn thành" : (isCurrent ? "Đang học dở" : "Chưa học");
+      const shortChap = getShortRoadmapChapterTag(key, item);
+      const safeTitle = escapeHtml(item.title || key);
+      return (
+        '<button type="button" role="listitem" class="roadmap-node-btn ' + stateClass + '"' +
+          ' data-roadmap-lesson="' + escapeHtml(key) + '"' +
+          ' style="--node-idx:' + idx + ';"' +
+          ' title="Chuyên đề ' + (idx + 1) + ': ' + safeTitle + ' (' + statusText + ')"' +
+          ' aria-label="Mở chuyên đề ' + (idx + 1) + ': ' + safeTitle + ' - ' + statusText + '">' +
+          '<span class="roadmap-node-circle" aria-hidden="true">' + (isDone ? "✓" : (idx + 1)) + '</span>' +
+          '<span class="roadmap-node-label">Bài ' + (idx + 1) + '</span>' +
+          '<span class="roadmap-node-sub">' + shortChap + '</span>' +
+        '</button>'
+      );
+    }).join("");
+  }
+
   if (!gridEl) return;
 
   gridEl.innerHTML = lessonKeys.map(function (key, idx) {
     const item = LESSONS_DATA[key] || {};
     const isDone = completedLessons.has(key);
+    const isCurrent = !isDone && key === inProgressId;
+    const stateClass = isDone ? "is-done" : (isCurrent ? "is-current" : "is-pending");
+    const statusPillHtml = isDone
+      ? '<span class="pathway-status-pill is-done">✓ Đã hoàn thành</span>'
+      : (isCurrent
+          ? '<span class="pathway-status-pill is-current">● Đang học dở</span>'
+          : '<span class="pathway-status-pill is-pending">○ Chưa học</span>');
     const badgeText = item.badge || ("Chuyên đề " + (idx + 1));
     const startPg = item.slideStartPage || 1;
     const descText = item.shortDesc || item.summary || ("Bắt đầu tại Slide trang " + startPg);
     return (
-      '<button type="button" class="pathway-lesson-card' + (isDone ? " is-done" : "") + '" data-pathway-lesson="' + key + '">' +
+      '<button type="button" class="pathway-lesson-card ' + stateClass + '" data-pathway-lesson="' + escapeHtml(key) + '" style="--card-idx:' + idx + ';">' +
         '<div class="pathway-card-left">' +
-          '<span class="pathway-number-circle">' + (idx + 1) + '</span>' +
+          '<span class="pathway-number-circle">' + (isDone ? "✓" : (idx + 1)) + '</span>' +
           '<div class="pathway-card-text">' +
-            '<div style="font-size:0.72rem;font-weight:700;color:var(--color-primary-active);margin-bottom:2px;">' +
-              badgeText + " • Slide trang " + startPg + (isDone ? " • ✓ Đã hoàn thành" : "") +
+            '<div class="pathway-card-meta-row">' +
+              '<span class="pathway-card-kicker">' + escapeHtml(badgeText) + " • Slide trang " + startPg + '</span>' +
+              statusPillHtml +
             '</div>' +
-            '<div class="pathway-card-title">' + (item.title || key) + '</div>' +
-            '<div class="pathway-card-desc">' + descText + '</div>' +
+            '<div class="pathway-card-title">' + escapeHtml(item.title || key) + '</div>' +
+            '<div class="pathway-card-desc">' + escapeHtml(descText) + '</div>' +
           '</div>' +
         '</div>' +
         '<span class="pathway-arrow" aria-hidden="true">&gt;</span>' +
       '</button>'
     );
   }).join("");
+}
+
+/**
+ * Kích hoạt lại animation chạy từ trái sang phải cho thanh mạch tiến độ ngang
+ * và 10 thẻ chuyên đề mỗi khi mở mục "1. Tổng quan".
+ */
+function triggerOverviewRoadmapAnimation() {
+  const lessonKeys = getLessonKeys();
+  if (lessonKeys.length === 0) return;
+
+  renderOverviewPathwayCards();
+
+  const roadmapContainer = document.getElementById("gioi-thieu");
+  if (!roadmapContainer) return;
+
+  if (overviewRoadmapAnimRafId !== null && typeof cancelAnimationFrame === "function") {
+    cancelAnimationFrame(overviewRoadmapAnimRafId);
+    overviewRoadmapAnimRafId = null;
+  }
+
+  roadmapContainer.classList.remove("is-roadmap-animating");
+  roadmapContainer.classList.add("is-roadmap-reset");
+  void roadmapContainer.offsetWidth;
+
+  if (typeof requestAnimationFrame === "function") {
+    overviewRoadmapAnimRafId = requestAnimationFrame(function () {
+      overviewRoadmapAnimRafId = null;
+      roadmapContainer.classList.remove("is-roadmap-reset");
+      void roadmapContainer.offsetWidth;
+      roadmapContainer.classList.add("is-roadmap-animating");
+    });
+  } else {
+    roadmapContainer.classList.remove("is-roadmap-reset");
+    roadmapContainer.classList.add("is-roadmap-animating");
+  }
 }
 
 function renderRoadmapChapters() {
@@ -4506,7 +4656,20 @@ function bindUIEventListeners() {
     });
   }
 
-  // 5. Lưới bài học "BẮT ĐẦU TỪ ĐÂY" & Lộ trình 3 Chương
+  // 5. Thanh mạch tiến độ ngang, Lưới bài học "BẮT ĐẦU TỪ ĐÂY" & Lộ trình 3 Chương
+  const roadmapRailNodes = document.getElementById("overview-roadmap-nodes");
+  if (roadmapRailNodes) {
+    roadmapRailNodes.addEventListener("click", function (e) {
+      const nodeBtn = e.target.closest("[data-roadmap-lesson]");
+      if (!nodeBtn) return;
+      const targetLessonId = nodeBtn.getAttribute("data-roadmap-lesson");
+      if (targetLessonId) {
+        selectLesson(targetLessonId);
+        switchDashboardView("view-materials");
+      }
+    });
+  }
+
   const pathwayGrid = document.getElementById("overview-pathway-grid");
   if (pathwayGrid) {
     pathwayGrid.addEventListener("click", function (e) {
@@ -5368,14 +5531,8 @@ document.addEventListener("DOMContentLoaded", function () {
   // Khôi phục tab đang mở từ URL Hash ngay khi tải trang (giữ nguyên tab khi nhấn F5)
   const initialHashView = resolveViewIdFromUrlHash(window.location.hash);
   if (initialHashView) {
-    switchDashboardView(initialHashView, { skipSlideRender: true });
+    switchDashboardView(initialHashView, { skipSlideRender: true, skipRoadmapAnim: true });
   }
-  window.addEventListener("hashchange", function () {
-    const nextView = resolveViewIdFromUrlHash(window.location.hash);
-    if (nextView && nextView !== currentActiveViewId) {
-      switchDashboardView(nextView, { skipHashUpdate: true });
-    }
-  });
 
   initAuthStateObserver(async function (user, progressData) {
     activeStudentUser = user;
@@ -5417,5 +5574,10 @@ document.addEventListener("DOMContentLoaded", function () {
 
     // Nếu sinh viên lỡ nhấn F5 khi đang thi thử dở, tự động khôi phục phiên thi từ sessionStorage
     tryRestoreMockExamFromSession(user.uid);
+
+    // Kích hoạt animation lộ trình tiến độ chạy từ trái sang phải sau khi nạp xong tiến độ Firebase/localStorage
+    if (currentActiveViewId === "view-overview") {
+      triggerOverviewRoadmapAnimation();
+    }
   });
 });

@@ -225,9 +225,29 @@
                 <div class="pathway-header-row">
                   <div>
                     <div class="pathway-kicker">BẮT ĐẦU TỪ ĐÂY</div>
-                    <h2 class="pathway-heading" id="overview-pathway-heading">Lộ trình Chuyên đề Trọng tâm Giáo trình Bộ GD&amp;ĐT</h2>
+                    <h2 class="pathway-heading" id="overview-pathway-heading">Lộ trình 10 Chuyên đề Trọng tâm Giáo trình Bộ GD&amp;ĐT</h2>
                   </div>
-                  <span class="academic-badge">Bấm vào chuyên đề bất kỳ để mở học liệu</span>
+                  <div class="pathway-header-meta">
+                    <span class="roadmap-progress-summary-pill" id="roadmap-rail-status-pill">0 / 10 chuyên đề hoàn thành</span>
+                    <span class="academic-badge">Bấm vào mốc hoặc thẻ để mở học liệu</span>
+                  </div>
+                </div>
+
+                <!-- Thanh mạch tiến độ ngang 10 chuyên đề (Horizontal Roadmap Rail) -->
+                <div class="roadmap-rail-wrapper" id="overview-roadmap-rail-wrapper" role="region" aria-label="Thanh mạch tiến độ 10 chuyên đề">
+                  <div class="roadmap-rail-viewport">
+                    <div class="roadmap-rail-inner" id="overview-roadmap-rail-inner">
+                      <div class="roadmap-rail-track" aria-hidden="true">
+                        <div class="roadmap-rail-fill" id="roadmap-rail-fill" style="--roadmap-target-width: 0%;"></div>
+                      </div>
+                      <div class="roadmap-rail-nodes" id="overview-roadmap-nodes" role="list"></div>
+                    </div>
+                  </div>
+                  <div class="roadmap-rail-legend" aria-hidden="true">
+                    <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-done"></i> Đã hoàn thành</span>
+                    <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-current"></i> Đang học dở</span>
+                    <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-pending"></i> Chưa học</span>
+                  </div>
                 </div>
 
                 <div class="pathway-lessons-grid" id="overview-pathway-grid"></div>
