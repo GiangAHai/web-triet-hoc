@@ -3128,6 +3128,197 @@ function formatDurationVietnamese(elapsedSec) {
   return mins + " phút " + secs + " giây";
 }
 
+function formatDurationHHMMSS(totalSec) {
+  const safe = Math.max(0, Math.round(Number(totalSec) || 0));
+  const hrs = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  return (
+    String(hrs).padStart(2, "0") + ":" +
+    String(mins).padStart(2, "0") + ":" +
+    String(secs).padStart(2, "0")
+  );
+}
+
+function getResultEncouragementText(correctCount, totalCount) {
+  const safeTotal = Math.max(1, Number(totalCount) || 1);
+  const pct = (Math.max(0, Number(correctCount) || 0) / safeTotal) * 100;
+  if (pct >= 80) {
+    return "Xuất sắc! Tư duy biện chứng của bạn rất vững vàng!";
+  }
+  if (pct >= 60) {
+    return "Quá ổn rồi! Cố luyện thêm để đúng tuyệt đối luôn nha!";
+  }
+  return "Khởi đầu tốt rồi! Cùng AI lấp đầy các lỗ hổng kiến thức nhé!";
+}
+
+function buildScholarMascotSvg() {
+  return (
+    '<svg class="result-mascot-svg" viewBox="0 0 200 175" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<ellipse cx="100" cy="156" rx="54" ry="9" fill="#0F172A" fill-opacity="0.22"/>' +
+      '<g class="result-mascot-star">' +
+        '<path d="M36 42L39.5 50.5L48 54L39.5 57.5L36 66L32.5 57.5L24 54L32.5 50.5L36 42Z" fill="#FDE047"/>' +
+      '</g>' +
+      '<g class="result-mascot-star is-delay-1">' +
+        '<path d="M162 28L165 35L172 38L165 41L162 48L159 41L152 38L159 35L162 28Z" fill="#FEF08A"/>' +
+      '</g>' +
+      '<g class="result-mascot-star is-delay-2">' +
+        '<circle cx="171" cy="79" r="4.5" fill="#FDE047"/>' +
+        '<circle cx="29" cy="103" r="3.5" fill="#BFDBFE"/>' +
+      '</g>' +
+      '<path d="M62 118C62 96 78 86 100 86C122 86 138 96 138 118V142C138 148 133 152 126 152H74C67 152 62 148 62 142V118Z" fill="#EA580C"/>' +
+      '<ellipse cx="100" cy="126" rx="22" ry="18" fill="#FFEDD5"/>' +
+      '<path d="M68 38L84 54L60 66L68 38Z" fill="#F97316"/>' +
+      '<path d="M132 38L116 54L140 66L132 38Z" fill="#F97316"/>' +
+      '<path d="M71 45L80 54L66 61L71 45Z" fill="#FDBA74"/>' +
+      '<path d="M129 45L120 54L134 61L129 45Z" fill="#FDBA74"/>' +
+      '<circle cx="100" cy="70" r="37" fill="#FB923C"/>' +
+      '<ellipse cx="100" cy="79" rx="27" ry="20" fill="#FED7AA"/>' +
+      '<ellipse cx="75" cy="80" rx="6" ry="3.5" fill="#F43F5E" fill-opacity="0.35"/>' +
+      '<ellipse cx="125" cy="80" rx="6" ry="3.5" fill="#F43F5E" fill-opacity="0.35"/>' +
+      '<circle cx="84" cy="68" r="13.5" fill="#FFFFFF" stroke="#1E293B" stroke-width="3.2"/>' +
+      '<circle cx="116" cy="68" r="13.5" fill="#FFFFFF" stroke="#1E293B" stroke-width="3.2"/>' +
+      '<line x1="97.5" y1="68" x2="102.5" y2="68" stroke="#1E293B" stroke-width="3.2" stroke-linecap="round"/>' +
+      '<circle cx="85" cy="68" r="5" fill="#0F172A"/>' +
+      '<circle cx="115" cy="68" r="5" fill="#0F172A"/>' +
+      '<circle cx="87" cy="66" r="1.8" fill="#FFFFFF"/>' +
+      '<circle cx="117" cy="66" r="1.8" fill="#FFFFFF"/>' +
+      '<path d="M94 82C96.5 85.5 103.5 85.5 106 82" stroke="#7C2D12" stroke-width="2.6" stroke-linecap="round"/>' +
+      '<path d="M68 99C78 106 122 106 132 99C135 105 133 113 126 115C110 119 90 119 74 115C67 113 65 105 68 99Z" fill="#1D4ED8"/>' +
+      '<path d="M77 104L82 115M91 106L94 117M109 106L106 117M123 104L118 115" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>' +
+      '<path d="M111 113L122 136L106 139L100 116Z" fill="#1E40AF"/>' +
+      '<path d="M134 116C144 111 151 102 154 94" stroke="#FB923C" stroke-width="11" stroke-linecap="round"/>' +
+      '<line x1="150" y1="98" x2="167" y2="63" stroke="#78350F" stroke-width="4.5" stroke-linecap="round"/>' +
+      '<circle cx="168" cy="61" r="8" fill="#FDE047" fill-opacity="0.38"/>' +
+      '<path d="M168 51L170.5 57.5L177 60L170.5 62.5L168 69L165.5 62.5L159 60L165.5 57.5L168 51Z" fill="#FACC15"/>' +
+    '</svg>'
+  );
+}
+
+/**
+ * Hiển thị thẻ Kết quả làm bài 2 cột (Linh vật động viên bên trái + Donut Chart Đúng/Sai/Bỏ qua bên phải)
+ * @param {Object} options
+ */
+function renderTestResultHeroCard(options) {
+  const opts = options || {};
+  const hostEl = document.getElementById(opts.containerId || "");
+  if (!hostEl) return;
+
+  const total = Math.max(1, Number(opts.totalCount) || 1);
+  const correct = Math.max(0, Math.min(total, Number(opts.correctCount) || 0));
+  const wrong = Math.max(0, Math.min(total - correct, Number(opts.wrongCount) || 0));
+  const skipped = Math.max(0, total - correct - wrong);
+  const rawScore10 = Number(opts.score10);
+  const score10 = Number.isFinite(rawScore10)
+    ? Math.round(Math.max(0, Math.min(10, rawScore10)) * 10) / 10
+    : Math.round((correct / total) * 100) / 10;
+
+  const elapsedFormatted = formatDurationHHMMSS(opts.elapsedSec);
+  const encouragementText = getResultEncouragementText(correct, total);
+  const subtitleBadge = String(opts.subtitleBadge || "Kết quả đánh giá năng lực").trim();
+
+  const radius = 72;
+  const circumference = Number((2 * Math.PI * radius).toFixed(2));
+  const lenCorrect = (correct / total) * circumference;
+  const lenWrong = (wrong / total) * circumference;
+  const lenSkipped = Math.max(0, circumference - lenCorrect - lenWrong);
+
+  const segments = [];
+  if (correct > 0) {
+    segments.push({
+      color: "#16A34A",
+      len: Number(lenCorrect.toFixed(2)),
+      offset: 0
+    });
+  }
+  if (wrong > 0) {
+    segments.push({
+      color: "#EF4444",
+      len: Number(lenWrong.toFixed(2)),
+      offset: Number((-lenCorrect).toFixed(2))
+    });
+  }
+  if (skipped > 0) {
+    segments.push({
+      color: "#E2E8F0",
+      len: Number(lenSkipped.toFixed(2)),
+      offset: Number((-(lenCorrect + lenWrong)).toFixed(2))
+    });
+  }
+
+  const arcsSvgHtml = segments.map(function (seg, idx) {
+    return (
+      '<circle class="result-donut-segment is-seg-' + (idx + 1) + '" cx="88" cy="88" r="' + radius + '"' +
+        ' fill="none" stroke="' + seg.color + '" stroke-width="14" stroke-linecap="butt"' +
+        ' stroke-dasharray="' + seg.len + ' ' + circumference + '"' +
+        ' stroke-dashoffset="' + seg.offset + '"' +
+        ' style="--arc-len:' + seg.len + ';--arc-circ:' + circumference + ';"' +
+        ' transform="rotate(-90 88 88)"></circle>'
+    );
+  }).join("");
+
+  const aiBtnLabel = String(opts.aiBtnLabel || "✨ AI phân tích & sửa từng bước");
+  const detailBtnLabel = String(opts.detailBtnLabel || "📖 Xem giải thích chi tiết");
+
+  hostEl.innerHTML =
+    '<div class="test-result-hero-grid">' +
+      '<div class="result-mascot-card">' +
+        '<span class="result-mascot-badge">' + escapeHtml(subtitleBadge) + '</span>' +
+        '<div class="result-mascot-svg-wrap">' + buildScholarMascotSvg() + '</div>' +
+        '<div class="result-mascot-message">' + escapeHtml(encouragementText) + '</div>' +
+      '</div>' +
+      '<div class="result-stats-card">' +
+        '<div class="result-stats-header">' +
+          '<h3 class="result-stats-title">Kết quả làm bài</h3>' +
+          '<div class="result-stats-time-wrap">' +
+            '<span>Thời gian làm bài</span>' +
+            '<span class="result-stats-time-value">' + escapeHtml(elapsedFormatted) + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="result-stats-center">' +
+          '<div class="result-donut-wrap" role="img" aria-label="Biểu đồ tỷ lệ Đúng ' + correct + ', Sai ' + wrong + ', Bỏ qua ' + skipped + '">' +
+            '<svg class="result-donut-svg" viewBox="0 0 176 176">' +
+              '<circle cx="88" cy="88" r="' + radius + '" fill="none" stroke="#F1F5F9" stroke-width="14"></circle>' +
+              arcsSvgHtml +
+            '</svg>' +
+            '<div class="result-donut-center">' +
+              '<span class="result-donut-ratio">' + correct + '/' + total + '</span>' +
+              '<span class="result-donut-sub">câu đúng</span>' +
+              '<span class="result-donut-score-badge">Điểm: ' + score10.toFixed(1) + ' / 10</span>' +
+            '</div>' +
+          '</div>' +
+          '<div class="result-legend-list">' +
+            '<div class="result-legend-row">' +
+              '<span class="result-legend-label-wrap"><i class="result-legend-dot is-correct"></i> Đúng:</span>' +
+              '<strong class="result-legend-count">' + correct + ' câu</strong>' +
+            '</div>' +
+            '<div class="result-legend-row">' +
+              '<span class="result-legend-label-wrap"><i class="result-legend-dot is-wrong"></i> Sai:</span>' +
+              '<strong class="result-legend-count">' + wrong + ' câu</strong>' +
+            '</div>' +
+            '<div class="result-legend-row">' +
+              '<span class="result-legend-label-wrap"><i class="result-legend-dot is-skipped"></i> Bỏ qua:</span>' +
+              '<strong class="result-legend-count">' + skipped + ' câu</strong>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="result-hero-actions">' +
+          '<button type="button" class="result-pill-btn-ai" data-result-hero-action="ai-analyze">' + escapeHtml(aiBtnLabel) + '</button>' +
+          '<button type="button" class="result-pill-btn-detail" data-result-hero-action="view-details">' + escapeHtml(detailBtnLabel) + '</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+
+  const aiBtn = hostEl.querySelector('[data-result-hero-action="ai-analyze"]');
+  const detailBtn = hostEl.querySelector('[data-result-hero-action="view-details"]');
+  if (aiBtn && typeof opts.onAiAnalyzeClick === "function") {
+    aiBtn.addEventListener("click", opts.onAiAnalyzeClick);
+  }
+  if (detailBtn && typeof opts.onViewDetailsClick === "function") {
+    detailBtn.addEventListener("click", opts.onViewDetailsClick);
+  }
+}
+
 function buildStratifiedMockQuestions(targetCount) {
   const chapterBuckets = {
     chuong_1: [],
@@ -3674,12 +3865,22 @@ async function submitAndGradeMockExam(isAutoTimeout) {
   const totalCount = mockExamQuestions.length || 1;
 
   let correctCount = 0;
+  let wrongCount = 0;
+  let skippedCount = 0;
   const wrongQuestionIds = [];
   mockExamQuestions.forEach(function (q) {
-    if (mockExamAnswers[q.id] === q.correctAnswer) {
+    const chosen = mockExamAnswers[q.id];
+    if (chosen && chosen === q.correctAnswer) {
       correctCount += 1;
-    } else if (q && q.id) {
-      wrongQuestionIds.push(q.id);
+    } else {
+      if (chosen) {
+        wrongCount += 1;
+      } else {
+        skippedCount += 1;
+      }
+      if (q && q.id) {
+        wrongQuestionIds.push(q.id);
+      }
     }
   });
 
@@ -3691,17 +3892,9 @@ async function submitAndGradeMockExam(isAutoTimeout) {
 
   const runningView = document.getElementById("mock-exam-running-view");
   const resultView = document.getElementById("mock-exam-result-view");
-  const scoreEl = document.getElementById("mock-result-score-10");
-  const metaEl = document.getElementById("mock-result-meta-text");
 
   if (runningView) runningView.style.display = "none";
   if (resultView) resultView.style.display = "block";
-  if (scoreEl) scoreEl.textContent = score10.toFixed(1) + " / 10";
-  if (metaEl) {
-    metaEl.textContent =
-      "Đúng " + correctCount + " / " + totalCount + " câu • Thời gian làm bài: " + durationText +
-      (isAutoTimeout ? " (Hết giờ — Hệ thống tự động nộp bài)" : "");
-  }
 
   mockLastGradedSummary = {
     questions: mockExamQuestions.slice(),
@@ -3709,6 +3902,44 @@ async function submitAndGradeMockExam(isAutoTimeout) {
   };
   mockReviewFilter = "all";
   renderMockExamReviewList();
+
+  renderTestResultHeroCard({
+    containerId: "mock-exam-hero-card-container",
+    correctCount: correctCount,
+    wrongCount: wrongCount,
+    skippedCount: skippedCount,
+    totalCount: totalCount,
+    score10: score10,
+    elapsedSec: elapsedSec,
+    subtitleBadge: "Thi thử tổng hợp • " + totalCount + " câu" + (isAutoTimeout ? " (Hết giờ)" : ""),
+    onAiAnalyzeClick: function () {
+      if (wrongCount + skippedCount === 0) {
+        const filterBar = document.getElementById("mock-review-filter-bar");
+        if (filterBar) filterBar.scrollIntoView({ behavior: "smooth", block: "start" });
+        showFriendlyBanner("🎉 Tuyệt vời! Bạn trả lời đúng 100% câu hỏi, không có lỗi sai cần AI phân tích.", "success", 4000);
+        return;
+      }
+      mockReviewFilter = "wrong";
+      renderMockExamReviewList();
+      const reviewContainer = document.getElementById("mock-exam-review-container");
+      const firstAiBtn = reviewContainer ? reviewContainer.querySelector(".btn-ai-explain-mistake") : null;
+      if (firstAiBtn) {
+        const targetCard = firstAiBtn.closest(".quiz-question-card");
+        if (targetCard) targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
+        firstAiBtn.click();
+      } else if (reviewContainer) {
+        reviewContainer.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    },
+    onViewDetailsClick: function () {
+      mockReviewFilter = "all";
+      renderMockExamReviewList();
+      const filterBar = document.getElementById("mock-review-filter-bar");
+      if (filterBar) {
+        filterBar.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    }
+  });
 
   await saveMockExamHistoryToFirestore({
     score10: score10,
@@ -7072,11 +7303,18 @@ function renderDiagnosticReviewList() {
   }).join("");
 }
 
-function renderDiagnosticReportHero(summary) {
+function updateDiagnosticHeroRankBadge(rankTitle) {
+  const hostEl = document.getElementById("diag-result-hero-card-container");
+  if (!hostEl) return;
+  const badgeEl = hostEl.querySelector(".result-mascot-badge");
+  if (badgeEl && rankTitle) {
+    badgeEl.textContent = rankTitle;
+  }
+}
+
+function renderDiagnosticReportHero(summary, options) {
+  const opts = options || {};
   const heroEl = document.getElementById("placement-diag-result");
-  const rankEl = document.getElementById("diag-report-rank-title");
-  const scoreEl = document.getElementById("diag-report-score-10");
-  const metaEl = document.getElementById("diag-report-meta");
   const badgeEl = document.getElementById("diag-report-recommended-badge");
   const barsEl = document.getElementById("diag-report-chapters-bars");
   const wrongLabelEl = document.getElementById("diag-wrong-count-label");
@@ -7086,19 +7324,42 @@ function renderDiagnosticReportHero(summary) {
     heroEl.setAttribute("data-recommended-level", summary.recommendedLevel || "ch1");
   }
 
-  if (rankEl) {
-    rankEl.textContent = (placementModalState.aiReport && placementModalState.aiReport.rankTitle) ||
-      (summary.recommendedLevel === "all"
-        ? "🎓 Nền tảng Toàn diện 3 Chương"
-        : (summary.recommendedLevel === "ch2"
-            ? "📘 Đã nắm Chương 1 • Sẵn sàng Chương 2"
-            : "🌱 Khởi động từ Chương 1"));
-  }
-  if (scoreEl) scoreEl.textContent = summary.score10.toFixed(1) + " / 10";
-  if (metaEl) {
-    metaEl.textContent =
-      "Đúng " + summary.totalCorrect + " / " + summary.totalQuestions +
-      " câu • Thời gian làm bài: " + formatDurationVietnamese(summary.elapsedSec);
+  const rankTitle = (placementModalState.aiReport && placementModalState.aiReport.rankTitle) ||
+    (summary.recommendedLevel === "all"
+      ? "🎓 Nền tảng Toàn diện 3 Chương"
+      : (summary.recommendedLevel === "ch2"
+          ? "📘 Đã nắm Chương 1 • Sẵn sàng Chương 2"
+          : "🌱 Khởi động từ Chương 1"));
+
+  if (opts.skipHeroRerender) {
+    updateDiagnosticHeroRankBadge(rankTitle);
+  } else {
+    renderTestResultHeroCard({
+      containerId: "diag-result-hero-card-container",
+      correctCount: summary.totalCorrect,
+      wrongCount: summary.wrongCount,
+      skippedCount: summary.skippedCount,
+      totalCount: summary.totalQuestions,
+      score10: summary.score10,
+      elapsedSec: summary.elapsedSec,
+      subtitleBadge: rankTitle,
+      onAiAnalyzeClick: function () {
+        const aiBox = document.getElementById("diag-ai-report-container");
+        if (aiBox) {
+          aiBox.scrollIntoView({ behavior: "smooth", block: "start" });
+          aiBox.classList.add("is-scroll-focus");
+          setTimeout(function () {
+            aiBox.classList.remove("is-scroll-focus");
+          }, 1600);
+        }
+      },
+      onViewDetailsClick: function () {
+        const reviewSec = document.getElementById("diag-review-section");
+        if (reviewSec) {
+          reviewSec.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+      }
+    });
   }
 
   const levelBadgeMap = {
@@ -7167,7 +7428,7 @@ async function fetchDiagnosticAiAnalysis(summary) {
     placementModalState.aiReport = buildFallbackDiagnosticReport(summary);
   } finally {
     placementModalState.isAiLoading = false;
-    renderDiagnosticReportHero(summary);
+    renderDiagnosticReportHero(summary, { skipHeroRerender: true });
     renderDiagnosticAiReportBox();
   }
 }
@@ -7203,6 +7464,8 @@ async function submitPlacementDiagnostic(isAutoTimeout) {
   let ch1Correct = 0;
   let ch2Correct = 0;
   let ch3Correct = 0;
+  let wrongCount = 0;
+  let skippedCount = 0;
   const correctQuestionIds = [];
   const wrongQuestionIds = [];
   const wrongItems = [];
@@ -7218,6 +7481,11 @@ async function submitPlacementDiagnostic(isAutoTimeout) {
       else ch3Correct += 1;
       correctQuestionIds.push(q.id);
     } else {
+      if (chosen) {
+        wrongCount += 1;
+      } else {
+        skippedCount += 1;
+      }
       wrongQuestionIds.push(q.id);
       wrongItems.push({ id: q.id, chosenAnswer: chosen });
     }
@@ -7243,6 +7511,8 @@ async function submitPlacementDiagnostic(isAutoTimeout) {
   const summary = {
     totalQuestions: totalQuestions,
     totalCorrect: totalCorrect,
+    wrongCount: wrongCount,
+    skippedCount: skippedCount,
     score10: score10,
     ch1Correct: ch1Correct,
     ch2Correct: ch2Correct,

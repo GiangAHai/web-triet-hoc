@@ -888,27 +888,16 @@
 
                 <!-- Màn hình 2C: Kết quả & Chữa bài chi tiết sau khi nộp bài -->
                 <div id="mock-exam-result-view" style="display:none;">
-                  <div class="mock-result-summary-banner">
-                    <div>
-                      <span class="academic-badge" style="background:rgba(255,255,255,0.2);color:#fff;">Kết Quả Thi Thử Tổng Hợp</span>
-                      <div class="mock-result-score-big" id="mock-result-score-10">0.0 / 10</div>
-                      <div style="font-size:0.92rem;margin-top:0.35rem;opacity:0.95;" id="mock-result-meta-text">
-                        Đúng 0 / 30 câu • Thời gian làm bài: 0 phút 0 giây
-                      </div>
-                    </div>
-
-                    <div style="display:flex;gap:0.65rem;flex-wrap:wrap;">
-                      <button type="button" class="btn btn-outline-light" id="new-mock-exam-btn">
-                        🔄 Làm đề thi mới
-                      </button>
-                    </div>
-                  </div>
+                  <div id="mock-exam-hero-card-container" class="test-result-hero-host" aria-live="polite"></div>
 
                   <div class="mock-review-filter-bar" id="mock-review-filter-bar">
                     <span style="font-size:0.84rem;font-weight:700;color:var(--text-secondary);">Chế độ xem chữa bài chi tiết:</span>
-                    <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                    <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
                       <button type="button" class="btn btn-primary btn-sm mock-review-filter-btn" data-mock-review-filter="all" id="mock-review-btn-all">Tất cả câu</button>
                       <button type="button" class="btn btn-secondary btn-sm mock-review-filter-btn" data-mock-review-filter="wrong" id="mock-review-btn-wrong">❌ Chỉ xem câu làm sai</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="new-mock-exam-btn">
+                        🔄 Làm đề thi mới
+                      </button>
                     </div>
                   </div>
 
@@ -1246,14 +1235,15 @@
         <!-- Màn hình Báo cáo Nhận xét & Đánh giá Năng lực Toàn trang sau khi nộp bài -->
         <div id="placement-diag-report-view" class="diag-report-view" style="display:none;">
           <div class="diag-report-container">
-            <div class="diag-report-hero" id="placement-diag-result" aria-live="polite">
-              <div class="diag-report-hero-top">
+            <div id="diag-result-hero-card-container" class="test-result-hero-host" aria-live="polite"></div>
+
+            <div class="diag-chapters-summary-card" id="placement-diag-result" aria-live="polite">
+              <div class="diag-chapters-summary-head">
                 <div>
-                  <span class="diag-report-rank-pill" id="diag-report-rank-title">Đang tổng hợp kết quả...</span>
-                  <div class="diag-report-score-big" id="diag-report-score-10">0.0 / 10</div>
-                  <div class="diag-report-meta" id="diag-report-meta">Đúng 0 / 45 câu • Thời gian: 0 phút 0 giây</div>
+                  <span class="academic-badge">Phân bổ kết quả theo 3 Chương</span>
+                  <h3 class="diag-chapters-summary-title">Mức độ nắm vững từng chương học phần PHI1001</h3>
                 </div>
-                <div class="diag-report-level-box">
+                <div class="diag-report-level-pill-box">
                   <span class="diag-report-level-kicker">Lộ trình đề xuất</span>
                   <div class="diag-report-recommended-badge" id="diag-report-recommended-badge">🌱 Bắt đầu từ Chương 1</div>
                 </div>
@@ -1280,7 +1270,7 @@
 
             <div class="diag-ai-report-section" id="diag-ai-report-container" aria-live="polite"></div>
 
-            <section class="diag-review-section" aria-label="Xem lại chi tiết 45 câu làm bài">
+            <section class="diag-review-section" id="diag-review-section" aria-label="Xem lại chi tiết 45 câu làm bài">
               <div class="diag-review-header">
                 <div>
                   <h3 class="diag-review-heading">Xem lại chi tiết 45 câu làm bài &amp; Giải thích đáp án</h3>
