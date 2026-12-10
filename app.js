@@ -1986,6 +1986,7 @@ function rerenderSingleQuestionCard(qId) {
     renderQuizView();
     return;
   }
+  cardEl.classList.remove("is-checked-wrong", "is-checked-correct");
   const wrapper = document.createElement("div");
   wrapper.innerHTML = buildQuestionCardMarkup(quizAppState.questions[idx], idx);
   const replacementCard = wrapper.firstElementChild;
@@ -2022,18 +2023,20 @@ async function handleCheckAnswer(questionId) {
   quizAppState.countedAttemptChapters[targetChapterId] = true;
   persistQuizSessionForUser();
 
+  // Cập nhật ngay lập tức viền thẻ và trạng thái Đúng/Sai trên DOM trước khi đồng bộ Firestore
+  const currentCardEl = document.getElementById("quiz-card-" + questionId);
+  if (currentCardEl) {
+    currentCardEl.classList.remove("is-checked-wrong", "is-checked-correct");
+    currentCardEl.classList.add(isAnswerCorrect ? "is-checked-correct" : "is-checked-wrong");
+  }
+  rerenderSingleQuestionCard(questionId);
+
   // Tính năng 3: Tự động ghi nhận lỗi sai hoặc gỡ bỏ khi trả lời đúng 100%
   if (!isAnswerCorrect) {
     await recordMistakeQuestionIds([questionId]);
   } else if (mistakeQuestionIds.has(questionId)) {
     await removeMistakeQuestionId(questionId);
     showFriendlyBanner("✓ Đã nắm vững câu hỏi này và gỡ khỏi danh sách ôn lại!", "success");
-  }
-
-  if (currentQuizChapterFilter === "mistakes" && isAnswerCorrect) {
-    applyQuizChapterFilter("mistakes");
-  } else {
-    rerenderSingleQuestionCard(questionId);
   }
 
   if (!activeStudentUser) return;
@@ -3889,6 +3892,7 @@ async function loadPersonalNoteForLesson(lessonId) {
 
   if (!activeStudentUser || !lessonId) {
     textareaEl.value = "";
+    setNoteStatusMessage("✓ Ghi chú tự động lưu theo từng chuyên đề", "saved");
     return;
   }
 
@@ -3907,7 +3911,7 @@ async function loadPersonalNoteForLesson(lessonId) {
     lastSavedNotesByLesson[lessonId] = localContent;
   }
   textareaEl.value = localContent;
-  setNoteStatusMessage("Đang đồng bộ ghi chú của chuyên đề...", "saving");
+  setNoteStatusMessage("✓ Ghi chú tự động lưu theo từng chuyên đề", "saved");
 
   try {
     if (db) {
@@ -3928,10 +3932,12 @@ async function loadPersonalNoteForLesson(lessonId) {
         lastSavedNotesByLesson[lessonId] = localContent;
       }
     }
-    setNoteStatusMessage("✓ Ghi chú đã sẵn sàng (tự động lưu khi bấm Lưu hoặc rời khỏi ô nhập).", "saved");
+    if (!noteInputDirtyByLesson[lessonId]) {
+      setNoteStatusMessage("✓ Ghi chú tự động lưu theo từng chuyên đề", "saved");
+    }
   } catch (err) {
     console.error("[Personal Notes] Không thể tải ghi chú từ Firestore:", err);
-    setNoteStatusMessage("Đang sử dụng bản ghi chú đã lưu cục bộ trên trình duyệt.", "");
+    setNoteStatusMessage("✓ Ghi chú tự động lưu theo từng chuyên đề", "saved");
   }
 }
 
@@ -3960,9 +3966,12 @@ async function savePersonalNoteForCurrentLesson(isManualClick) {
 
   if (safeContent === prevSaved) {
     noteInputDirtyByLesson[lessonId] = false;
-    if (isManualClick === true) {
-      setNoteStatusMessage("✓ Nội dung ghi chú không thay đổi (đã đồng bộ trước đó).", "saved");
-    }
+    setNoteStatusMessage(
+      isManualClick === true
+        ? "✓ Nội dung ghi chú không thay đổi (đã đồng bộ trước đó)."
+        : "✓ Ghi chú tự động lưu theo từng chuyên đề",
+      "saved"
+    );
     return;
   }
 
@@ -6546,6 +6555,9 @@ function bindUIEventListeners() {
 
   const saveNoteBtn = document.getElementById("save-lesson-note-btn");
   const noteTextarea = document.getElementById("lesson-personal-note-input");
+  const debouncedSaveNote = debounce(function () {
+    savePersonalNoteForCurrentLesson(false);
+  }, 900);
   if (saveNoteBtn) {
     saveNoteBtn.addEventListener("click", function () {
       savePersonalNoteForCurrentLesson(true);
@@ -6555,6 +6567,8 @@ function bindUIEventListeners() {
     noteTextarea.addEventListener("input", function () {
       if (currentLessonId) {
         noteInputDirtyByLesson[currentLessonId] = true;
+        setNoteStatusMessage("⏳ Đang lưu ghi chú lên đám mây...", "saving");
+        debouncedSaveNote();
       }
     });
     noteTextarea.addEventListener("blur", function () {

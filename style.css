@@ -690,13 +690,16 @@ ul {
   flex: 1;
   min-width: 220px;
   height: 38px;
-  padding: 0 0.85rem;
+  padding: 0 36px 0 0.85rem;
   border-radius: var(--radius-sm);
   border: 1.5px solid var(--border-strong);
   background-color: #F8FAFC;
   font-size: 0.88rem;
   font-weight: 700;
   color: var(--text-main);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
   transition: border-color var(--transition), background-color var(--transition);
 }
@@ -1290,8 +1293,14 @@ ul {
   box-shadow: var(--shadow-xs);
 }
 
-.quiz-card.is-checked-correct { border-left: 5px solid var(--color-success); }
-.quiz-card.is-checked-wrong { border-left: 5px solid var(--color-danger); }
+.quiz-card.is-checked-correct {
+  border-color: #86EFAC;
+  border-left: 5px solid var(--color-success);
+}
+.quiz-card.is-checked-wrong {
+  border-color: #FCA5A5;
+  border-left: 5px solid var(--color-danger);
+}
 
 .quiz-card-meta {
   display: flex;
@@ -1528,6 +1537,20 @@ ul {
   justify-content: space-between;
   gap: 1rem;
   box-shadow: var(--shadow-xs);
+}
+
+.journey-chapter-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+}
+
+.journey-chapter-card > p {
+  margin-top: auto;
+}
+
+.journey-chapter-card.is-completed .journey-doc-path {
+  margin-top: auto;
 }
 
 .journey-chapter-card.is-completed { border-top: 4px solid var(--color-success); }
@@ -2001,13 +2024,16 @@ ul {
 .essay-question-select {
   width: 100%;
   height: 38px;
-  padding: 0 0.75rem;
+  padding: 0 36px 0 0.75rem;
   border-radius: 8px;
   border: 1.5px solid var(--border-strong);
   background-color: #F8FAFC;
   font-size: 0.85rem;
   font-weight: 700;
   color: var(--text-main);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
   cursor: pointer;
 }
 
@@ -2824,6 +2850,7 @@ ul {
 }
 
 .header-search-box {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -2850,6 +2877,7 @@ ul {
   width: 100%;
   border: none;
   background: transparent;
+  padding-right: 72px;
   font-size: 0.84rem;
   color: var(--text-main);
   outline: none;
@@ -2860,6 +2888,10 @@ ul {
 }
 
 .header-search-clear-btn {
+  position: absolute;
+  right: 0.6rem;
+  top: 50%;
+  transform: translateY(-50%);
   display: none;
   font-size: 0.78rem;
   font-weight: 700;
@@ -3751,6 +3783,11 @@ ul {
 
 /* 11B. Phím tắt Ctrl+K, điều hướng bàn phím & tô sáng <mark> trong Instant Search */
 .header-search-kbd {
+  position: absolute;
+  right: 0.7rem;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
   display: inline-flex;
   align-items: center;
   padding: 0.12rem 0.42rem;
