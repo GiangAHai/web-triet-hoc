@@ -25,7 +25,8 @@ service cloud.firestore {
         && isValidUidField(uid)
         && (!('displayName' in request.resource.data) || request.resource.data.displayName is string)
         && (!('email' in request.resource.data) || request.resource.data.email is string)
-        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string);
+        && (!('photoURL' in request.resource.data) || request.resource.data.photoURL is string)
+        && (!('major' in request.resource.data) || (request.resource.data.major is string && request.resource.data.major.size() <= 120));
 
       // 2. Bảo vệ tiến độ tự học từng chương: users/{uid}/progress/{chapter_id}
       match /progress/{chapter_id} {
@@ -86,6 +87,18 @@ service cloud.firestore {
           && request.resource.data.lessonId == lesson_id
           && request.resource.data.content is string
           && request.resource.data.content.size() <= 20000;
+        allow delete: if isOwner(uid);
+      }
+
+      // 6. Bảo vệ lịch sử trò chuyện Trợ giảng AI theo chuyên đề: users/{uid}/ai_chats/{lesson_id}
+      match /ai_chats/{lesson_id} {
+        allow read: if isOwner(uid);
+        allow create, update: if isOwner(uid)
+          && isValidUidField(uid)
+          && request.resource.data.lessonId == lesson_id
+          && lesson_id.size() <= 80
+          && request.resource.data.messages is list
+          && request.resource.data.messages.size() <= 40;
         allow delete: if isOwner(uid);
       }
     }

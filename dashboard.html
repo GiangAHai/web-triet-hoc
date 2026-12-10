@@ -114,6 +114,19 @@
         </div>
 
         <div class="header-right-group">
+          <div class="header-major-picker" title="Cá nhân hóa ví dụ thực tiễn AI theo chuyên ngành học của bạn">
+            <label for="student-major-select" class="header-major-label">🎓 Ngành:</label>
+            <select id="student-major-select" class="header-major-select" aria-label="Chọn chuyên ngành học">
+              <option value="Chung (Tất cả ngành)">Chung (Tất cả ngành)</option>
+              <option value="Công nghệ thông tin">Công nghệ thông tin</option>
+              <option value="Kinh tế - Quản trị">Kinh tế - Quản trị</option>
+              <option value="Luật học">Luật học</option>
+              <option value="Sư phạm">Sư phạm</option>
+              <option value="Y - Dược">Y - Dược</option>
+              <option value="Kỹ thuật - Công nghệ">Kỹ thuật - Công nghệ</option>
+              <option value="Khoa học Xã hội & Nhân văn">Khoa học Xã hội &amp; Nhân văn</option>
+            </select>
+          </div>
           <div id="student-progress-pill" class="lesson-progress-mini-pill">
             <span id="header-progress-text">Tiến độ: 0/10 chuyên đề</span>
           </div>
@@ -341,6 +354,9 @@
                   </button>
                   <button type="button" class="btn btn-primary btn-sm" id="toggle-complete-lesson-btn">
                     <span id="complete-btn-label">Đánh dấu hoàn thành</span>
+                  </button>
+                  <button type="button" class="btn btn-viva btn-sm" id="open-socratic-viva-btn" title="Bảo vệ chuyên đề cùng Giám khảo AI theo phương pháp Socratic">
+                    🎙️ Vấn đáp cùng Giám khảo AI
                   </button>
                   <span class="lesson-progress-mini-pill" id="sidebar-completed-counter">0/10 chuyên đề</span>
                 </div>
@@ -571,14 +587,32 @@
                 </div>
 
                 <div class="practice-mode-switcher">
-                  <div style="display:flex;gap:0.45rem;flex-wrap:wrap;">
+                  <div style="display:flex;gap:0.45rem;flex-wrap:wrap;align-items:center;">
                     <button type="button" class="btn btn-primary btn-sm quiz-filter-chap-btn" data-filter-chapter="all">Tất cả</button>
                     <button type="button" class="btn btn-secondary btn-sm quiz-filter-chap-btn" data-filter-chapter="chuong_1">Chương 1</button>
                     <button type="button" class="btn btn-secondary btn-sm quiz-filter-chap-btn" data-filter-chapter="chuong_2">Chương 2</button>
                     <button type="button" class="btn btn-secondary btn-sm quiz-filter-chap-btn" data-filter-chapter="chuong_3">Chương 3</button>
                     <button type="button" class="btn btn-sm quiz-filter-chap-btn btn-mistakes-filter" data-filter-chapter="mistakes" id="quiz-filter-mistakes-btn">❌ Câu hay làm sai (0 câu)</button>
+                    <button type="button" class="btn btn-sm btn-ai-drill" id="ai-generate-quiz-drill-btn">✨ AI sinh 5 câu luyện tập biến thể theo lỗi sai</button>
                   </div>
                   <span style="font-size:0.8rem;font-weight:700;color:var(--color-success);">✓ Tự động lưu kết quả theo từng chương</span>
+                </div>
+
+                <!-- Khu vực Luyện tập biến thể thích ứng theo hồ sơ lỗi sai -->
+                <div id="adaptive-quiz-drill-section" class="adaptive-drill-section" aria-live="polite">
+                  <div class="adaptive-drill-header">
+                    <div>
+                      <span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">Luyện tập thích ứng • Chống học vẹt</span>
+                      <h3 class="adaptive-drill-title">✨ Bộ 5 câu hỏi tình huống biến thể theo lỗ hổng của bạn</h3>
+                      <p class="adaptive-drill-meta" id="adaptive-quiz-drill-meta">Đang phân tích các khái niệm cần củng cố...</p>
+                    </div>
+                    <div class="adaptive-drill-actions">
+                      <span class="adaptive-drill-score-pill" id="adaptive-quiz-drill-score">0 / 5 đúng</span>
+                      <button type="button" class="btn btn-secondary btn-sm" id="adaptive-quiz-drill-regen-btn">🔄 Sinh 5 câu mới</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="adaptive-quiz-drill-close-btn">Ẩn ✕</button>
+                    </div>
+                  </div>
+                  <div id="adaptive-quiz-drill-list" class="quiz-questions-list"></div>
                 </div>
 
                 <div class="quiz-questions-list" id="quiz-questions-container" aria-live="polite"></div>
@@ -879,11 +913,14 @@
                       <button type="button" class="btn btn-secondary btn-sm fc-chap-filter-btn" data-fc-chapter="chuong_1">Chương 1</button>
                       <button type="button" class="btn btn-secondary btn-sm fc-chap-filter-btn" data-fc-chapter="chuong_2">Chương 2</button>
                       <button type="button" class="btn btn-secondary btn-sm fc-chap-filter-btn" data-fc-chapter="chuong_3">Chương 3</button>
+                      <button type="button" class="btn btn-secondary btn-sm fc-chap-filter-btn" data-fc-chapter="ai_weakness" id="fc-chap-btn-ai" style="display:none;">✨ Thẻ AI (<span id="ai-fc-tab-count">0</span>)</button>
                     </div>
 
                     <div class="flashcards-filter-group" role="group" aria-label="Lọc theo trạng thái ghi nhớ">
                       <button type="button" class="btn btn-primary btn-sm fc-status-filter-btn" data-fc-status="all">Tất cả thẻ</button>
                       <button type="button" class="btn btn-secondary btn-sm fc-status-filter-btn" data-fc-status="review">Chỉ hiện thẻ cần ôn lại</button>
+                      <button type="button" class="btn btn-sm btn-ai-drill" id="ai-generate-fc-drill-btn">✨ AI tạo thêm thẻ ôn điểm yếu</button>
+                      <button type="button" class="btn btn-secondary btn-sm" id="ai-clear-fc-drill-btn" style="display:none;">🗑️ Xóa thẻ AI (<span id="ai-fc-count">0</span>)</button>
                     </div>
                   </div>
 
@@ -1020,6 +1057,53 @@
     </div>
   </div>
 
+  <!-- MODAL GIÁM KHẢO VẤN ĐÁP NGƯỢC SOCRATIC -->
+  <div class="socratic-viva-backdrop" id="socratic-viva-backdrop" aria-hidden="true"></div>
+  <div class="socratic-viva-modal" id="socratic-viva-modal" role="dialog" aria-modal="true" aria-labelledby="socratic-viva-title" aria-hidden="true">
+    <div class="socratic-viva-header">
+      <div class="socratic-viva-header-info">
+        <div class="socratic-viva-emblem" aria-hidden="true">🎙️</div>
+        <div class="socratic-viva-title-wrap">
+          <h3 class="socratic-viva-title" id="socratic-viva-title">Phòng Vấn Đáp Socratic • Giám khảo AI</h3>
+          <span class="socratic-viva-meta" id="socratic-viva-lesson-meta">Đang tải chuyên đề...</span>
+        </div>
+      </div>
+      <div class="socratic-viva-header-actions">
+        <button type="button" class="ai-tutor-icon-btn" id="socratic-viva-restart-btn" title="Tạo tình huống vấn đáp mới" aria-label="Tạo tình huống vấn đáp mới">
+          ↻
+        </button>
+        <button type="button" class="ai-tutor-icon-btn" id="socratic-viva-close-btn" title="Đóng phòng vấn đáp" aria-label="Đóng phòng vấn đáp">
+          ✕
+        </button>
+      </div>
+    </div>
+
+    <div class="socratic-viva-stepper" id="socratic-viva-progress-steps" aria-label="Tiến trình vòng vấn đáp">
+      <span class="viva-step-pill is-active" data-viva-step="1">Vòng 1/3</span>
+      <span class="viva-step-pill" data-viva-step="2">Vòng 2/3</span>
+      <span class="viva-step-pill" data-viva-step="3">Vòng 3/3</span>
+      <span class="viva-step-pill" data-viva-step="4">Kết quả bảo vệ</span>
+    </div>
+
+    <div class="socratic-viva-messages" id="socratic-viva-messages" aria-live="polite"></div>
+
+    <div class="socratic-viva-result-card" id="socratic-viva-result-card" aria-live="polite"></div>
+
+    <form class="socratic-viva-input-bar" id="socratic-viva-form">
+      <textarea
+        id="socratic-viva-input"
+        class="socratic-viva-textarea"
+        rows="2"
+        maxlength="4000"
+        placeholder="Trình bày lập luận phản biện của bạn (nêu bản chất khái niệm, phân tích biện chứng và ý nghĩa thực tiễn)..."
+        aria-label="Nhập câu trả lời phản biện cho Giám khảo AI"
+      ></textarea>
+      <button type="submit" class="socratic-viva-send-btn" id="socratic-viva-send-btn">
+        Gửi phản biện ↑
+      </button>
+    </form>
+  </div>
+
   <!-- WIDGET TRỢ GIẢNG AI NỘI BỘ BÁM SÁT NGỮ CẢNH BÀI HỌC -->
   <div id="ai-chat-container" class="ai-tutor-widget">
     <div class="ai-tutor-panel" id="ai-tutor-panel" role="dialog" aria-label="Trợ giảng AI Triết học Mác - Lênin" aria-hidden="true">
@@ -1039,6 +1123,20 @@
             ✕
           </button>
         </div>
+      </div>
+
+      <div class="ai-tutor-major-bar">
+        <label for="ai-tutor-major-select" class="ai-tutor-major-label">🎓 Chuyên ngành:</label>
+        <select id="ai-tutor-major-select" class="ai-tutor-major-select" aria-label="Chọn chuyên ngành học trong khung Trợ giảng AI">
+          <option value="Chung (Tất cả ngành)">Chung (Tất cả ngành)</option>
+          <option value="Công nghệ thông tin">Công nghệ thông tin</option>
+          <option value="Kinh tế - Quản trị">Kinh tế - Quản trị</option>
+          <option value="Luật học">Luật học</option>
+          <option value="Sư phạm">Sư phạm</option>
+          <option value="Y - Dược">Y - Dược</option>
+          <option value="Kỹ thuật - Công nghệ">Kỹ thuật - Công nghệ</option>
+          <option value="Khoa học Xã hội & Nhân văn">Khoa học Xã hội &amp; Nhân văn</option>
+        </select>
       </div>
 
       <div class="ai-tutor-messages" id="ai-tutor-messages" aria-live="polite"></div>

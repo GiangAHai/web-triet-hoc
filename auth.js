@@ -451,3 +451,112 @@ export async function getFreshFirebaseIdToken(forceRefresh = false) {
     return null;
   }
 }
+
+/**
+ * 9. Đọc hồ sơ người dùng (bao gồm chuyên ngành học major) từ users/{uid}
+ * @param {string} uid
+ * @returns {Promise<Object>}
+ */
+export async function fetchStudentProfile(uid) {
+  if (!uid || !db) return {};
+  try {
+    const ref = doc(db, "users", uid);
+    const snap = await getDoc(ref);
+    return snap.exists() ? (snap.data() || {}) : {};
+  } catch (err) {
+    console.error("[Firestore Read Error] Không thể tải hồ sơ người dùng:", err);
+    return {};
+  }
+}
+
+/**
+ * 10. Lưu chuyên ngành học của sinh viên lên Firestore: users/{uid}
+ * @param {string} uid
+ * @param {string} major
+ * @returns {Promise<boolean>}
+ */
+export async function saveStudentMajorToFirestore(uid, major) {
+  if (!uid || !db) return false;
+  try {
+    const cleanMajor = String(major || "Chung (Tất cả ngành)").trim().slice(0, 120);
+    const ref = doc(db, "users", uid);
+    await setDoc(
+      ref,
+      {
+        uid: uid,
+        major: cleanMajor,
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.error("[Firestore Write Error] Không thể lưu chuyên ngành lên Firestore:", err);
+    return false;
+  }
+}
+
+/**
+ * 11. Tải lịch sử hội thoại Trợ giảng AI theo chuyên đề: users/{uid}/ai_chats/{lessonId}
+ * @param {string} uid
+ * @param {string} lessonId
+ * @returns {Promise<{ messages: Array, updatedAtClientISO: string }|null>}
+ */
+export async function loadAiChatHistoryFromFirestore(uid, lessonId) {
+  if (!uid || !lessonId || !db) return null;
+  try {
+    const ref = doc(db, "users", uid, "ai_chats", lessonId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    const data = snap.data() || {};
+    const messages = Array.isArray(data.messages) ? data.messages : [];
+    return {
+      messages: messages,
+      updatedAtClientISO: String(data.updatedAtClientISO || "")
+    };
+  } catch (err) {
+    console.error("[Firestore Read Error] Không thể tải lịch sử chat AI:", err);
+    return null;
+  }
+}
+
+/**
+ * 12. Đồng bộ lịch sử hội thoại Trợ giảng AI theo chuyên đề: users/{uid}/ai_chats/{lessonId}
+ * @param {string} uid
+ * @param {string} lessonId
+ * @param {Array} messages
+ * @returns {Promise<boolean>}
+ */
+export async function saveAiChatHistoryToFirestore(uid, lessonId, messages) {
+  if (!uid || !lessonId || !db) return false;
+  try {
+    const safeList = (Array.isArray(messages) ? messages : [])
+      .filter(function (m) {
+        return m && (m.role === "user" || m.role === "model") && typeof m.text === "string" && m.text.trim();
+      })
+      .slice(-30)
+      .map(function (m) {
+        return {
+          role: m.role === "model" ? "model" : "user",
+          text: String(m.text).trim().slice(0, 2400)
+        };
+      });
+
+    const ref = doc(db, "users", uid, "ai_chats", lessonId);
+    await setDoc(
+      ref,
+      {
+        uid: uid,
+        lessonId: lessonId,
+        messages: safeList,
+        updatedAtClientISO: new Date().toISOString(),
+        updatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.error("[Firestore Write Error] Không thể lưu lịch sử chat AI:", err);
+    return false;
+  }
+}

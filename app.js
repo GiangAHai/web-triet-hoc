@@ -33,7 +33,11 @@ import {
   saveEssayProgressToFirestore,
   saveCompletedLessonsToFirestore,
   showFriendlyBanner,
-  getFreshFirebaseIdToken
+  getFreshFirebaseIdToken,
+  fetchStudentProfile,
+  saveStudentMajorToFirestore,
+  loadAiChatHistoryFromFirestore,
+  saveAiChatHistoryToFirestore
 } from "./auth.js";
 
 // Cấu hình Worker cho Mozilla PDF.js v3.11.174
@@ -120,13 +124,39 @@ let mockExamActiveIdx = 0;
 let mockReviewFilter = "all"; // "all" | "wrong"
 let mockLastGradedSummary = null;
 
-/* Trạng thái Trợ giảng AI nội bộ & Giải thích sâu câu làm sai */
+/* Trạng thái Trợ giảng AI nội bộ, Chuyên ngành, Vấn đáp Socratic & Luyện tập thích ứng */
 const aiTutorState = {
   isOpen: false,
   isSending: false,
-  history: []
+  historiesByLesson: {},
+  loadedRemoteLessons: {}
 };
+let aiPinPayloads = [];
 let aiMistakeExplanationsCache = {};
+let activeStudentMajor = "Chung (Tất cả ngành)";
+let essayMissingKeywordsHistory = [];
+let aiGeneratedFlashcards = [];
+
+const adaptiveQuizDrillState = {
+  isVisible: false,
+  isGenerating: false,
+  questions: [],
+  selectedAnswers: {},
+  checkedResults: {},
+  metaText: ""
+};
+
+const socraticVivaState = {
+  isOpen: false,
+  isSending: false,
+  lessonId: "",
+  turnNumber: 1,
+  isFinished: false,
+  history: [],
+  transcript: [],
+  finalResult: null
+};
+
 let searchKeyboardActiveIdx = -1;
 let fcTouchStartX = 0;
 let fcTouchStartY = 0;
@@ -1277,6 +1307,7 @@ function selectLesson(lessonId, options) {
 
   if (!opts.preserveSlidePage) {
     loadPersonalNoteForLesson(lessonId);
+    loadAiChatForLesson(lessonId);
   }
   renderOverviewPathwayCards();
   renderRoadmapChapters();
@@ -1583,6 +1614,13 @@ function updateQuizFilterButtonsCount() {
       btn.textContent = "Chương " + chapNum + " (" + count + " câu)";
     }
   });
+
+  const aiQuizDrillBtn = document.getElementById("ai-generate-quiz-drill-btn");
+  if (aiQuizDrillBtn) {
+    aiQuizDrillBtn.title = activeMistakesCount > 0
+      ? ("Sinh 5 câu biến thể mới nhắm vào " + activeMistakesCount + " câu bạn hay làm sai")
+      : "Sinh 5 câu hỏi tình huống biến thể để luyện tư duy biện chứng";
+  }
 }
 
 function resolveQuestionTargetLessonId(questionObj) {
@@ -1663,12 +1701,16 @@ function openRelatedLessonById(targetLessonId) {
   );
 }
 
+function getExplainMistakeCacheKey(questionId, chosenAnswerKey) {
+  return questionId + "__" + (chosenAnswerKey || "NONE") + "__" + activeStudentMajor;
+}
+
 async function handleExplainMistakeWithAI(questionId, chosenAnswerKey, boxElementId, triggerBtn) {
   const questionObj = ALL_QUIZ_QUESTIONS.find(function (q) { return q.id === questionId; });
   const boxEl = document.getElementById(boxElementId);
   if (!questionObj || !boxEl) return;
 
-  const cacheKey = questionId + "__" + (chosenAnswerKey || "NONE");
+  const cacheKey = getExplainMistakeCacheKey(questionId, chosenAnswerKey);
   if (aiMistakeExplanationsCache[cacheKey]) {
     boxEl.innerHTML = aiMistakeExplanationsCache[cacheKey];
     boxEl.classList.add("is-visible");
@@ -1687,14 +1729,9 @@ async function handleExplainMistakeWithAI(questionId, chosenAnswerKey, boxElemen
   try {
     const data = await callServerlessAiEndpoint({
       mode: "explain_mistake",
-      question: questionObj.question || "",
-      options: questionObj.options || [],
+      questionId: questionId,
       chosenAnswer: chosenAnswerKey || "",
-      correctAnswer: questionObj.correctAnswer || "",
-      generalExplanation: questionObj.generalExplanation || "",
-      optionExplanations: questionObj.optionExplanations || {},
-      chapter: questionObj.chapter || "",
-      topic: questionObj.topic || ""
+      studentMajor: activeStudentMajor
     });
 
     const renderedHtml =
@@ -1770,7 +1807,7 @@ function buildQuestionCardMarkup(questionObj, index) {
 
   const relatedLessonId = resolveQuestionTargetLessonId(questionObj);
   const aiExplainBoxId = "ai-explain-single-" + qId;
-  const cachedExplainKey = qId + "__" + ((checkedInfo && checkedInfo.chosen) || "NONE");
+  const cachedExplainKey = getExplainMistakeCacheKey(qId, checkedInfo && checkedInfo.chosen);
   const cachedExplainHtml = aiMistakeExplanationsCache[cachedExplainKey] || "";
 
   const contextActionsHtml = isChecked
@@ -2447,20 +2484,21 @@ async function evaluateEssayWithGeminiAI() {
   let finalScore10 = 0;
   let feedbackHtml = "";
 
-  // 1. Ưu tiên gọi Serverless Proxy (/api/ai) chấm chuẩn JSON Schema bằng Gemini 2.5 Flash
+  // 1. Ưu tiên gọi Serverless Proxy (/api/ai) chấm chuẩn Server-side Grounding bằng Gemini 2.5 Flash
   try {
     const aiResp = await callServerlessAiEndpoint({
       mode: "grade_essay",
+      essayId: qId,
       questionNumber: qNumber,
-      chapterTitle: fullChapTitle,
-      question: questionTitle,
-      sampleAnswer: String(promptObj.sampleAnswer || "").slice(0, 4000),
-      keywords: keywords,
+      studentMajor: activeStudentMajor,
       studentAnswer: studentText
     });
 
     if (aiResp && aiResp.result && typeof aiResp.result.score10 === "number") {
       const grade = aiResp.result;
+      if (Array.isArray(grade.missingKeywords) && grade.missingKeywords.length > 0) {
+        recordMissingKeywordsForAdaptiveDrill(grade.missingKeywords);
+      }
       finalScore10 = Math.round(Math.min(10, Math.max(0, Number(grade.score10) || 0)) * 10) / 10;
 
       const strengthsHtml = (grade.strengths && grade.strengths.length > 0)
@@ -2702,6 +2740,52 @@ function getFlashcardStorageKey(uid) {
   return "triet_hoc_flashcards_" + (uid || "guest");
 }
 
+function getAiFlashcardsStorageKey(uid) {
+  return "triet_hoc_ai_flashcards_" + (uid || "guest");
+}
+
+function getAllFlashcardsCombined() {
+  return (ALL_FLASHCARDS || []).concat(aiGeneratedFlashcards || []);
+}
+
+function loadAiFlashcardsForUser(uid) {
+  aiGeneratedFlashcards = [];
+  if (!uid) return;
+  try {
+    const raw = localStorage.getItem(getAiFlashcardsStorageKey(uid));
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        aiGeneratedFlashcards = parsed.filter(function (c) { return c && c.id && c.front && c.definition; });
+      }
+    }
+  } catch (e) {}
+  updateAiFlashcardUiControls();
+}
+
+function persistAiFlashcardsForUser() {
+  if (!activeStudentUser || !activeStudentUser.uid) return;
+  try {
+    localStorage.setItem(
+      getAiFlashcardsStorageKey(activeStudentUser.uid),
+      JSON.stringify((aiGeneratedFlashcards || []).slice(0, 30))
+    );
+  } catch (e) {}
+}
+
+function updateAiFlashcardUiControls() {
+  const count = (aiGeneratedFlashcards || []).length;
+  const clearBtn = document.getElementById("ai-clear-fc-drill-btn");
+  const clearCountEl = document.getElementById("ai-fc-count");
+  const aiChapBtn = document.getElementById("fc-chap-btn-ai");
+  const aiTabCountEl = document.getElementById("ai-fc-tab-count");
+
+  if (clearCountEl) clearCountEl.textContent = String(count);
+  if (aiTabCountEl) aiTabCountEl.textContent = String(count);
+  if (clearBtn) clearBtn.style.display = count > 0 ? "inline-flex" : "none";
+  if (aiChapBtn) aiChapBtn.style.display = count > 0 ? "inline-flex" : "none";
+}
+
 async function loadFlashcardStateForUser(uid) {
   fcMemoryMap = {};
   if (!uid) return;
@@ -2775,8 +2859,9 @@ async function persistFlashcardStateForUser() {
 }
 
 function updateFlashcardsProgressBar() {
-  const totalAll = ALL_FLASHCARDS.length;
-  const masteredCount = ALL_FLASHCARDS.filter(function (c) {
+  const combinedCards = getAllFlashcardsCombined();
+  const totalAll = combinedCards.length;
+  const masteredCount = combinedCards.filter(function (c) {
     return fcMemoryMap[c.id] === "mastered";
   }).length;
   const pct = totalAll > 0 ? Math.round((masteredCount / totalAll) * 100) : 0;
@@ -2785,10 +2870,11 @@ function updateFlashcardsProgressBar() {
   const progressBarEl = document.getElementById("fc-progress-bar");
   if (progressTextEl) progressTextEl.textContent = "Đã thuộc " + masteredCount + "/" + totalAll + " thẻ";
   if (progressBarEl) progressBarEl.style.width = pct + "%";
+  updateAiFlashcardUiControls();
 }
 
 function rebuildFlashcardsDeck(shouldShuffle) {
-  let filtered = ALL_FLASHCARDS.filter(function (card) {
+  let filtered = getAllFlashcardsCombined().filter(function (card) {
     const chapMatch = (fcChapterFilter === "all") || (card.chapterId === fcChapterFilter);
     const statusMatch = (fcStatusFilter === "all") || (fcMemoryMap[card.id] !== "mastered");
     return chapMatch && statusMatch;
@@ -3398,7 +3484,7 @@ function renderMockExamReviewList() {
 
     const relatedLessonId = resolveQuestionTargetLessonId(q);
     const aiBoxId = "ai-explain-mock-" + q.id;
-    const cacheKey = q.id + "__" + (chosen || "NONE");
+    const cacheKey = getExplainMistakeCacheKey(q.id, chosen);
     const cachedExplainHtml = aiMistakeExplanationsCache[cacheKey] || "";
 
     return (
@@ -4645,12 +4731,159 @@ async function recordStudyActivityForStreak(activityType, amount) {
 }
 
 /* ============================================================================
-   TÍNH NĂNG 7: TRỢ GIẢNG AI NỘI BỘ BÁM SÁT NGỮ CẢNH BÀI HỌC (#ai-chat-container)
+   TÍNH NĂNG 7: CHUYÊN NGÀNH, TRỢ GIẢNG AI THEO CHUYÊN ĐỀ & GHIM VÀO GHI CHÚ
    ============================================================================ */
 
-function getActiveLessonContextForAI() {
+function getMissingKeywordsStorageKey(uid) {
+  return "triet_hoc_missing_kw_" + (uid || "guest");
+}
+
+function loadMissingKeywordsForUser(uid) {
+  essayMissingKeywordsHistory = [];
+  if (!uid) return;
+  try {
+    const raw = localStorage.getItem(getMissingKeywordsStorageKey(uid));
+    if (raw) {
+      const arr = JSON.parse(raw);
+      if (Array.isArray(arr)) {
+        essayMissingKeywordsHistory = arr.map(function (k) { return String(k || "").trim(); }).filter(Boolean).slice(-20);
+      }
+    }
+  } catch (e) {}
+}
+
+function recordMissingKeywordsForAdaptiveDrill(keywordsArr) {
+  if (!Array.isArray(keywordsArr) || keywordsArr.length === 0) return;
+  const merged = essayMissingKeywordsHistory.slice();
+  keywordsArr.forEach(function (kw) {
+    const clean = String(kw || "").trim();
+    if (clean && !merged.includes(clean)) {
+      merged.push(clean);
+    }
+  });
+  essayMissingKeywordsHistory = merged.slice(-20);
+  if (activeStudentUser && activeStudentUser.uid) {
+    try {
+      localStorage.setItem(
+        getMissingKeywordsStorageKey(activeStudentUser.uid),
+        JSON.stringify(essayMissingKeywordsHistory)
+      );
+    } catch (e) {}
+  }
+}
+
+function getStudentMajorStorageKey(uid) {
+  return "triet_hoc_student_major_" + (uid || "guest");
+}
+
+function syncMajorSelectorsUI(majorValue) {
+  const safeVal = String(majorValue || "Chung (Tất cả ngành)").trim() || "Chung (Tất cả ngành)";
+  const headerSelect = document.getElementById("student-major-select");
+  const tutorSelect = document.getElementById("ai-tutor-major-select");
+
+  [headerSelect, tutorSelect].forEach(function (sel) {
+    if (!sel) return;
+    const hasOpt = Array.from(sel.options).some(function (opt) { return opt.value === safeVal; });
+    sel.value = hasOpt ? safeVal : "Chung (Tất cả ngành)";
+  });
+}
+
+async function loadStudentMajorForUser(uid) {
+  activeStudentMajor = "Chung (Tất cả ngành)";
+  if (!uid) {
+    syncMajorSelectorsUI(activeStudentMajor);
+    return;
+  }
+
+  try {
+    const localMajor = localStorage.getItem(getStudentMajorStorageKey(uid));
+    if (localMajor && localMajor.trim()) {
+      activeStudentMajor = localMajor.trim();
+    }
+  } catch (e) {}
+
+  syncMajorSelectorsUI(activeStudentMajor);
+
+  try {
+    const profile = await fetchStudentProfile(uid);
+    if (profile && typeof profile.major === "string" && profile.major.trim()) {
+      activeStudentMajor = profile.major.trim();
+      try {
+        localStorage.setItem(getStudentMajorStorageKey(uid), activeStudentMajor);
+      } catch (e) {}
+      syncMajorSelectorsUI(activeStudentMajor);
+    }
+  } catch (err) {
+    console.warn("[Major Profile] Không thể tải chuyên ngành từ Firestore:", err);
+  }
+}
+
+async function handleStudentMajorChange(newMajor) {
+  const cleanMajor = String(newMajor || "Chung (Tất cả ngành)").trim() || "Chung (Tất cả ngành)";
+  activeStudentMajor = cleanMajor;
+  syncMajorSelectorsUI(cleanMajor);
+  aiMistakeExplanationsCache = {};
+
+  if (activeStudentUser && activeStudentUser.uid) {
+    try {
+      localStorage.setItem(getStudentMajorStorageKey(activeStudentUser.uid), cleanMajor);
+    } catch (e) {}
+    await saveStudentMajorToFirestore(activeStudentUser.uid, cleanMajor);
+  }
+
+  if (socraticVivaState.isOpen) {
+    updateSocraticVivaMetaLabel();
+  }
+
+  const labelMsg = cleanMajor === "Chung (Tất cả ngành)"
+    ? "Đã chuyển ví dụ AI về chế độ chung (tất cả ngành)."
+    : ("🎓 Đã chọn chuyên ngành: " + cleanMajor + " — AI sẽ liên hệ thực tiễn sát ngành học của bạn.");
+  showFriendlyBanner(labelMsg, "info", 3500);
+}
+
+function getActiveTutorLessonId() {
   const keys = getLessonKeys();
-  const lessonId = (currentLessonId && LESSONS_DATA[currentLessonId]) ? currentLessonId : (keys[0] || "");
+  return (currentLessonId && LESSONS_DATA[currentLessonId]) ? currentLessonId : (keys[0] || "ch1-bai1");
+}
+
+function getAiChatStorageKey(uid, lessonId) {
+  return "triet_hoc_ai_chat_" + (uid || "guest") + "_" + (lessonId || "ch1-bai1");
+}
+
+function readLocalAiChatHistory(uid, lessonId) {
+  if (!uid || !lessonId) return [];
+  try {
+    const raw = localStorage.getItem(getAiChatStorageKey(uid, lessonId));
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(function (m) { return m && typeof m.text === "string" && m.text.trim(); }).slice(-30)
+      : [];
+  } catch (e) {
+    return [];
+  }
+}
+
+function writeLocalAiChatHistory(uid, lessonId, messages) {
+  if (!uid || !lessonId) return;
+  try {
+    localStorage.setItem(
+      getAiChatStorageKey(uid, lessonId),
+      JSON.stringify((Array.isArray(messages) ? messages : []).slice(-30))
+    );
+  } catch (e) {}
+}
+
+function getTutorHistoryForLesson(lessonId) {
+  const lid = lessonId || getActiveTutorLessonId();
+  if (!Array.isArray(aiTutorState.historiesByLesson[lid])) {
+    aiTutorState.historiesByLesson[lid] = [];
+  }
+  return aiTutorState.historiesByLesson[lid];
+}
+
+function getActiveLessonContextForAI() {
+  const lessonId = getActiveTutorLessonId();
   const lesson = LESSONS_DATA[lessonId] || {};
 
   let activeTabLabel = "Tóm tắt lý thuyết";
@@ -4664,8 +4897,7 @@ function getActiveLessonContextForAI() {
     lessonId: lessonId,
     badge: lesson.badge || "",
     title: lesson.title || "Triết học Mác - Lênin",
-    activeTabLabel: activeTabLabel,
-    summaryText: stripHtmlTags(lesson.summaryHtml || lesson.summary || lesson.shortDesc || "").slice(0, 3200)
+    activeTabLabel: activeTabLabel
   };
 }
 
@@ -4687,12 +4919,85 @@ function updateAiTutorContextBadge() {
 function renderAiTutorWelcomeMessage() {
   const messagesEl = document.getElementById("ai-tutor-messages");
   if (!messagesEl) return;
+  aiPinPayloads = [];
   const ctx = getActiveLessonContextForAI();
   messagesEl.innerHTML =
     '<div class="ai-chat-bubble is-bot">' +
-      '<p>Xin chào! Tôi là <strong>Trợ giảng AI Triết học Mác - Lênin</strong> (bám sát Giáo trình Bộ GD&amp;ĐT).</p>' +
-      '<p>Tôi tự động nhận diện chuyên đề bạn đang mở (hiện tại: <strong>' + escapeHtml(ctx.badge ? ctx.badge + " — " + ctx.title : ctx.title) + '</strong>). Hãy chọn gợi ý nhanh bên dưới hoặc đặt câu hỏi bất kỳ!</p>' +
+      '<p>Xin chào! Tôi là <strong>Trợ giảng AI Triết học Mác - Lênin</strong> (khóa nguồn Giáo trình Bộ GD&amp;ĐT).</p>' +
+      '<p>Lịch sử hỏi đáp được lưu riêng cho chuyên đề đang mở (<strong>' + escapeHtml(ctx.badge ? ctx.badge + " — " + ctx.title : ctx.title) + '</strong>). Hãy chọn gợi ý nhanh hoặc đặt câu hỏi bất kỳ!</p>' +
     '</div>';
+}
+
+function renderAiTutorConversationForLesson(lessonId) {
+  const lid = lessonId || getActiveTutorLessonId();
+  const messagesEl = document.getElementById("ai-tutor-messages");
+  if (!messagesEl) return;
+
+  const historyList = getTutorHistoryForLesson(lid);
+  if (historyList.length === 0) {
+    renderAiTutorWelcomeMessage();
+    return;
+  }
+
+  messagesEl.innerHTML = "";
+  aiPinPayloads = [];
+  historyList.forEach(function (turn) {
+    if (turn.role === "model") {
+      appendAiTutorBubble("bot", formatAiSafeRichHtml(turn.text), true, {
+        pinnable: true,
+        rawText: turn.text,
+        lessonId: lid
+      });
+    } else {
+      appendAiTutorBubble("user", turn.text, false);
+    }
+  });
+}
+
+async function loadAiChatForLesson(lessonId) {
+  const lid = lessonId || getActiveTutorLessonId();
+  if (!lid) return;
+
+  const uid = activeStudentUser ? activeStudentUser.uid : "";
+  if (!Object.prototype.hasOwnProperty.call(aiTutorState.historiesByLesson, lid)) {
+    aiTutorState.historiesByLesson[lid] = readLocalAiChatHistory(uid, lid);
+  }
+
+  if (lid === getActiveTutorLessonId()) {
+    renderAiTutorConversationForLesson(lid);
+  }
+
+  if (!uid || aiTutorState.loadedRemoteLessons[lid]) {
+    return;
+  }
+  aiTutorState.loadedRemoteLessons[lid] = true;
+
+  try {
+    const remote = await loadAiChatHistoryFromFirestore(uid, lid);
+    if (remote && Array.isArray(remote.messages) && remote.messages.length > 0) {
+      const localList = aiTutorState.historiesByLesson[lid] || [];
+      if (localList.length === 0 || remote.messages.length >= localList.length) {
+        aiTutorState.historiesByLesson[lid] = remote.messages.slice(-30);
+        writeLocalAiChatHistory(uid, lid, aiTutorState.historiesByLesson[lid]);
+        if (lid === getActiveTutorLessonId()) {
+          renderAiTutorConversationForLesson(lid);
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("[AI Chat History] Không thể tải lịch sử chat từ Firestore:", err);
+  }
+}
+
+async function persistAiChatForLesson(lessonId) {
+  const lid = lessonId || getActiveTutorLessonId();
+  const list = getTutorHistoryForLesson(lid).slice(-30);
+  aiTutorState.historiesByLesson[lid] = list;
+
+  if (!activeStudentUser || !activeStudentUser.uid) return;
+  const uid = activeStudentUser.uid;
+  writeLocalAiChatHistory(uid, lid, list);
+  await saveAiChatHistoryToFirestore(uid, lid, list);
 }
 
 function setAiTutorPanelOpen(isOpen) {
@@ -4710,25 +5015,130 @@ function setAiTutorPanelOpen(isOpen) {
   }
   if (aiTutorState.isOpen) {
     updateAiTutorContextBadge();
-    const messagesEl = document.getElementById("ai-tutor-messages");
-    if (messagesEl && messagesEl.children.length === 0) {
-      renderAiTutorWelcomeMessage();
-    }
+    loadAiChatForLesson(getActiveTutorLessonId());
     if (inputEl) {
       setTimeout(function () { inputEl.focus(); }, 60);
     }
   }
 }
 
-function appendAiTutorBubble(role, contentStr, isRichHtml) {
+function appendAiTutorBubble(role, contentStr, isRichHtml, bubbleOptions) {
   const messagesEl = document.getElementById("ai-tutor-messages");
   if (!messagesEl) return;
 
+  const opts = bubbleOptions || {};
   const bubble = document.createElement("div");
   bubble.className = "ai-chat-bubble " + (role === "user" ? "is-user" : "is-bot");
   bubble.innerHTML = isRichHtml ? contentStr : ("<p>" + escapeHtml(contentStr) + "</p>");
+
+  if (role === "bot" && opts.pinnable && opts.rawText) {
+    const pinIdx = aiPinPayloads.length;
+    aiPinPayloads.push({
+      rawText: String(opts.rawText),
+      lessonId: opts.lessonId || getActiveTutorLessonId()
+    });
+    const actionsRow = document.createElement("div");
+    actionsRow.className = "ai-bubble-actions";
+    actionsRow.innerHTML =
+      '<button type="button" class="ai-pin-note-btn" data-ai-pin-idx="' + pinIdx + '">' +
+        '📌 Ghim vào Ghi chú' +
+      '</button>';
+    bubble.appendChild(actionsRow);
+  }
+
   messagesEl.appendChild(bubble);
   messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function cleanAiMarkdownForNote(rawText) {
+  return String(rawText || "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*\n]+)\*/g, "$1")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+async function pinAiResponseToLessonNote(pinIdx, triggerBtn) {
+  const payload = aiPinPayloads[pinIdx];
+  if (!payload || !payload.rawText) return;
+
+  const targetLessonId = payload.lessonId || getActiveTutorLessonId();
+  const cleanText = cleanAiMarkdownForNote(payload.rawText);
+  if (!cleanText) return;
+
+  const now = new Date();
+  const timeStamp =
+    String(now.getDate()).padStart(2, "0") + "/" +
+    String(now.getMonth() + 1).padStart(2, "0") + " " +
+    String(now.getHours()).padStart(2, "0") + ":" +
+    String(now.getMinutes()).padStart(2, "0");
+
+  const stampedBlock = "[📌 Trợ giảng AI • " + timeStamp + "]\n" + cleanText;
+  const uid = activeStudentUser ? activeStudentUser.uid : "";
+  const textareaEl = document.getElementById("lesson-personal-note-input");
+
+  let existingNote = "";
+  if (targetLessonId === currentLessonId && textareaEl) {
+    existingNote = String(textareaEl.value || "");
+  } else if (Object.prototype.hasOwnProperty.call(notesCacheByLesson, targetLessonId)) {
+    existingNote = String(notesCacheByLesson[targetLessonId] || "");
+  } else if (uid) {
+    try {
+      existingNote = localStorage.getItem(getNoteStorageKey(uid, targetLessonId)) || "";
+    } catch (e) {}
+  }
+
+  const combinedNote = (existingNote.trim()
+    ? (existingNote.trimEnd() + "\n\n" + stampedBlock)
+    : stampedBlock
+  ).slice(0, 20000);
+
+  notesCacheByLesson[targetLessonId] = combinedNote;
+  if (uid) {
+    try {
+      localStorage.setItem(getNoteStorageKey(uid, targetLessonId), combinedNote);
+    } catch (e) {}
+  }
+
+  if (targetLessonId === currentLessonId && textareaEl) {
+    textareaEl.value = combinedNote;
+    noteInputDirtyByLesson[targetLessonId] = true;
+    await savePersonalNoteForCurrentLesson(false);
+  } else if (uid && db) {
+    try {
+      const lesson = LESSONS_DATA[targetLessonId] || {};
+      const ref = doc(db, "users", uid, "notes", targetLessonId);
+      await setDoc(
+        ref,
+        {
+          uid: uid,
+          lessonId: targetLessonId,
+          lessonTitle: lesson.title || targetLessonId,
+          content: combinedNote,
+          updatedAt: serverTimestamp(),
+          updatedAtClientISO: new Date().toISOString()
+        },
+        { merge: true }
+      );
+      lastSavedNotesByLesson[targetLessonId] = combinedNote;
+      noteInputDirtyByLesson[targetLessonId] = false;
+    } catch (err) {
+      console.error("[Pin AI Note Error]", err);
+    }
+  }
+
+  if (triggerBtn) {
+    triggerBtn.classList.add("is-pinned");
+    triggerBtn.textContent = "✓ Đã ghim vào Ghi chú";
+  }
+
+  const targetLessonObj = LESSONS_DATA[targetLessonId] || {};
+  showFriendlyBanner(
+    "📌 Đã ghim nội dung Trợ giảng AI vào Ghi chú (" + (targetLessonObj.badge || targetLessonId) + ")!",
+    "success",
+    3500
+  );
 }
 
 function showAiTutorTypingIndicator() {
@@ -4766,6 +5176,8 @@ async function sendAiTutorMessage(rawMessage) {
   const inputEl = document.getElementById("ai-tutor-input");
   const sendBtn = document.getElementById("ai-tutor-send-btn");
   const chipBtns = document.querySelectorAll(".ai-tutor-chip-btn");
+  const targetLessonId = getActiveTutorLessonId();
+  const lessonHistory = getTutorHistoryForLesson(targetLessonId);
 
   if (inputEl) {
     inputEl.value = "";
@@ -4783,20 +5195,27 @@ async function sendAiTutorMessage(rawMessage) {
     const lessonContext = getActiveLessonContextForAI();
     const res = await callServerlessAiEndpoint({
       mode: "chat",
+      lessonId: targetLessonId,
+      activeTabLabel: lessonContext.activeTabLabel,
+      studentMajor: activeStudentMajor,
       message: trimmed,
-      history: aiTutorState.history.slice(-6),
-      lessonContext: lessonContext
+      history: lessonHistory.slice(-6)
     });
 
     removeAiTutorTypingIndicator();
     const replyText = String(res.reply || "").trim();
-    appendAiTutorBubble("bot", formatAiSafeRichHtml(replyText), true);
+    appendAiTutorBubble("bot", formatAiSafeRichHtml(replyText), true, {
+      pinnable: true,
+      rawText: replyText,
+      lessonId: targetLessonId
+    });
 
-    aiTutorState.history.push({ role: "user", text: trimmed });
-    aiTutorState.history.push({ role: "model", text: replyText });
-    if (aiTutorState.history.length > 12) {
-      aiTutorState.history = aiTutorState.history.slice(-12);
+    lessonHistory.push({ role: "user", text: trimmed });
+    lessonHistory.push({ role: "model", text: replyText });
+    if (lessonHistory.length > 30) {
+      aiTutorState.historiesByLesson[targetLessonId] = lessonHistory.slice(-30);
     }
+    await persistAiChatForLesson(targetLessonId);
   } catch (err) {
     removeAiTutorTypingIndicator();
     console.error("[AI Tutor Error]", err);
@@ -4812,6 +5231,514 @@ async function sendAiTutorMessage(rawMessage) {
     aiTutorState.isSending = false;
     if (sendBtn) sendBtn.disabled = false;
     chipBtns.forEach(function (b) { b.disabled = false; });
+  }
+}
+
+/* ============================================================================
+   TÍNH NĂNG 8: GIÁM KHẢO VẤN ĐÁP NGƯỢC SOCRATIC (mode: "socratic_viva")
+   ============================================================================ */
+
+function updateSocraticVivaMetaLabel() {
+  const metaEl = document.getElementById("socratic-viva-lesson-meta");
+  if (!metaEl) return;
+  const lesson = LESSONS_DATA[socraticVivaState.lessonId] || {};
+  const majorTag = activeStudentMajor !== "Chung (Tất cả ngành)" ? (" • Ngành: " + activeStudentMajor) : "";
+  metaEl.textContent = (lesson.badge ? lesson.badge + " — " : "") + (lesson.title || "Chuyên đề") + majorTag;
+}
+
+function updateSocraticVivaStepper() {
+  const stepper = document.getElementById("socratic-viva-progress-steps");
+  if (!stepper) return;
+
+  const activeStep = socraticVivaState.isFinished ? 4 : Math.min(3, Math.max(1, socraticVivaState.turnNumber));
+  stepper.querySelectorAll("[data-viva-step]").forEach(function (pill) {
+    const stepNum = parseInt(pill.getAttribute("data-viva-step"), 10) || 1;
+    pill.classList.toggle("is-active", stepNum === activeStep);
+    pill.classList.toggle("is-done", stepNum < activeStep || (socraticVivaState.isFinished && stepNum === 4));
+  });
+}
+
+function renderSocraticVivaTranscript() {
+  const msgEl = document.getElementById("socratic-viva-messages");
+  const resultCardEl = document.getElementById("socratic-viva-result-card");
+  const inputEl = document.getElementById("socratic-viva-input");
+  const sendBtn = document.getElementById("socratic-viva-send-btn");
+
+  updateSocraticVivaMetaLabel();
+  updateSocraticVivaStepper();
+
+  if (msgEl) {
+    msgEl.innerHTML = socraticVivaState.transcript.map(function (entry) {
+      if (entry.speaker === "student") {
+        return '<div class="viva-bubble is-student"><p>' + escapeHtml(entry.text) + '</p></div>';
+      }
+      const turnTitle = entry.isFinished
+        ? "🎓 Giám khảo AI • Kết luận phương pháp luận"
+        : ("🎙️ Giám khảo AI • Vòng " + entry.turnNumber + "/3");
+      const critiqueHtml = entry.hintOrCritique
+        ? '<div class="viva-critique-box"><strong>💡 Gợi ý &amp; Nhận xét:</strong> ' + escapeHtml(entry.hintOrCritique) + '</div>'
+        : "";
+      return (
+        '<div class="viva-bubble is-examiner">' +
+          '<span class="viva-turn-badge">' + escapeHtml(turnTitle) + '</span>' +
+          formatAiSafeRichHtml(entry.text) +
+          critiqueHtml +
+        '</div>'
+      );
+    }).join("");
+    msgEl.scrollTop = msgEl.scrollHeight;
+  }
+
+  if (resultCardEl) {
+    if (socraticVivaState.isFinished && socraticVivaState.finalResult) {
+      const res = socraticVivaState.finalResult;
+      const scoreText = typeof res.finalScore10 === "number" ? res.finalScore10.toFixed(1) : "0.0";
+      const strengthsHtml = (res.strengths && res.strengths.length > 0)
+        ? '<ul class="essay-grade-list">' + res.strengths.map(function (s) { return '<li>' + escapeHtml(s) + '</li>'; }).join("") + '</ul>'
+        : '<p style="font-size:0.84rem;color:var(--text-muted);margin:0;">Cần rèn luyện thêm lập luận biện chứng.</p>';
+      const weaknessesHtml = (res.weaknesses && res.weaknesses.length > 0)
+        ? '<ul class="essay-grade-list">' + res.weaknesses.map(function (w) { return '<li>' + escapeHtml(w) + '</li>'; }).join("") + '</ul>'
+        : '<p style="font-size:0.84rem;color:var(--color-success);margin:0;">Không phát hiện lỗ hổng khái niệm nghiêm trọng.</p>';
+
+      resultCardEl.className = "socratic-viva-result-card is-visible";
+      resultCardEl.innerHTML =
+        '<div class="essay-grade-header" style="margin-bottom:0.65rem;padding-bottom:0.5rem;">' +
+          '<div class="essay-grade-score-main">Kết quả Bảo vệ Vấn đáp: <strong>' + scoreText + ' / 10</strong></div>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-viva-action="restart">🔄 Vấn đáp tình huống mới</button>' +
+        '</div>' +
+        '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0.65rem;">' +
+          '<div class="essay-grade-section is-strengths"><div class="essay-grade-sec-title">✅ Điểm mạnh lập luận</div>' + strengthsHtml + '</div>' +
+          '<div class="essay-grade-section is-improvements"><div class="essay-grade-sec-title">🔧 Điểm cần củng cố</div>' + weaknessesHtml + '</div>' +
+        '</div>';
+    } else {
+      resultCardEl.className = "socratic-viva-result-card";
+      resultCardEl.innerHTML = "";
+    }
+  }
+
+  if (inputEl && sendBtn) {
+    const disabled = socraticVivaState.isSending || socraticVivaState.isFinished;
+    inputEl.disabled = socraticVivaState.isFinished;
+    sendBtn.disabled = disabled;
+    inputEl.placeholder = socraticVivaState.isFinished
+      ? "Đã hoàn thành buổi vấn đáp! Bấm '🔄 Vấn đáp tình huống mới' để thử tình huống khác."
+      : "Trình bày lập luận phản biện của bạn (nêu bản chất khái niệm, phân tích biện chứng và ý nghĩa thực tiễn)...";
+  }
+}
+
+function showSocraticVivaTyping() {
+  const msgEl = document.getElementById("socratic-viva-messages");
+  if (!msgEl) return;
+  const existing = document.getElementById("viva-typing-bubble");
+  if (existing) existing.remove();
+
+  const el = document.createElement("div");
+  el.id = "viva-typing-bubble";
+  el.className = "viva-bubble is-examiner ai-typing-indicator";
+  el.innerHTML =
+    '<span class="ai-typing-dot"></span><span class="ai-typing-dot"></span><span class="ai-typing-dot"></span>' +
+    '<span style="font-size:0.8rem;color:var(--text-muted);margin-left:0.4rem;">Giám khảo AI đang đánh giá lập luận...</span>';
+  msgEl.appendChild(el);
+  msgEl.scrollTop = msgEl.scrollHeight;
+}
+
+function resetSocraticVivaStateForLesson(lessonId) {
+  socraticVivaState.lessonId = lessonId || getActiveTutorLessonId();
+  socraticVivaState.turnNumber = 1;
+  socraticVivaState.isFinished = false;
+  socraticVivaState.isSending = false;
+  socraticVivaState.history = [];
+  socraticVivaState.transcript = [];
+  socraticVivaState.finalResult = null;
+}
+
+async function startSocraticVivaSession() {
+  if (socraticVivaState.isSending) return;
+  resetSocraticVivaStateForLesson(socraticVivaState.lessonId || getActiveTutorLessonId());
+  socraticVivaState.isSending = true;
+  renderSocraticVivaTranscript();
+  showSocraticVivaTyping();
+
+  try {
+    const resp = await callServerlessAiEndpoint({
+      mode: "socratic_viva",
+      lessonId: socraticVivaState.lessonId,
+      studentMajor: activeStudentMajor,
+      history: []
+    });
+
+    const result = resp && resp.result ? resp.result : {};
+    socraticVivaState.turnNumber = Number(result.turnNumber) || 1;
+    socraticVivaState.isFinished = Boolean(result.isFinished);
+    const msgText = String(result.examinerMessage || "").trim();
+
+    socraticVivaState.history.push({ role: "model", text: msgText });
+    socraticVivaState.transcript.push({
+      speaker: "examiner",
+      turnNumber: socraticVivaState.turnNumber,
+      isFinished: socraticVivaState.isFinished,
+      text: msgText,
+      hintOrCritique: String(result.hintOrCritique || "").trim()
+    });
+  } catch (err) {
+    console.error("[Socratic Viva Start Error]", err);
+    socraticVivaState.transcript.push({
+      speaker: "examiner",
+      turnNumber: 1,
+      isFinished: false,
+      text: "⚠ " + (err && err.message ? err.message : "Chưa thể khởi tạo phiên vấn đáp lúc này. Hãy bấm nút ↻ để thử lại."),
+      hintOrCritique: ""
+    });
+  } finally {
+    socraticVivaState.isSending = false;
+    renderSocraticVivaTranscript();
+    const inputEl = document.getElementById("socratic-viva-input");
+    if (inputEl && !socraticVivaState.isFinished) {
+      setTimeout(function () { inputEl.focus(); }, 60);
+    }
+  }
+}
+
+async function submitSocraticVivaReply(rawReply) {
+  const trimmed = String(rawReply || "").trim();
+  if (!trimmed || socraticVivaState.isSending || socraticVivaState.isFinished) return;
+
+  const inputEl = document.getElementById("socratic-viva-input");
+  if (inputEl) inputEl.value = "";
+
+  const historyBeforeReply = socraticVivaState.history.slice();
+  socraticVivaState.transcript.push({
+    speaker: "student",
+    text: trimmed
+  });
+  socraticVivaState.isSending = true;
+  renderSocraticVivaTranscript();
+  showSocraticVivaTyping();
+
+  try {
+    const resp = await callServerlessAiEndpoint({
+      mode: "socratic_viva",
+      lessonId: socraticVivaState.lessonId,
+      studentMajor: activeStudentMajor,
+      history: historyBeforeReply,
+      studentReply: trimmed,
+      turnNumber: socraticVivaState.turnNumber
+    });
+
+    const result = resp && resp.result ? resp.result : {};
+    const msgText = String(result.examinerMessage || "").trim();
+    socraticVivaState.turnNumber = Number(result.turnNumber) || (socraticVivaState.turnNumber + 1);
+    socraticVivaState.isFinished = Boolean(result.isFinished);
+
+    socraticVivaState.history.push({ role: "user", text: trimmed });
+    socraticVivaState.history.push({ role: "model", text: msgText });
+
+    socraticVivaState.transcript.push({
+      speaker: "examiner",
+      turnNumber: socraticVivaState.turnNumber,
+      isFinished: socraticVivaState.isFinished,
+      text: msgText,
+      hintOrCritique: String(result.hintOrCritique || "").trim()
+    });
+
+    if (socraticVivaState.isFinished) {
+      socraticVivaState.finalResult = result;
+      await recordStudyActivityForStreak("lesson", 1);
+      const scoreVal = typeof result.finalScore10 === "number" ? result.finalScore10.toFixed(1) : "0.0";
+      showFriendlyBanner("🎙️ Hoàn thành vấn đáp Socratic! Điểm bảo vệ: " + scoreVal + "/10.", "success", 4500);
+    }
+  } catch (err) {
+    console.error("[Socratic Viva Reply Error]", err);
+    socraticVivaState.transcript.push({
+      speaker: "examiner",
+      turnNumber: socraticVivaState.turnNumber,
+      isFinished: false,
+      text: "⚠ " + (err && err.message ? err.message : "Lỗi kết nối Giám khảo AI, vui lòng gửi lại câu trả lời."),
+      hintOrCritique: ""
+    });
+  } finally {
+    socraticVivaState.isSending = false;
+    renderSocraticVivaTranscript();
+    if (inputEl && !socraticVivaState.isFinished) {
+      setTimeout(function () { inputEl.focus(); }, 60);
+    }
+  }
+}
+
+function openSocraticVivaModal() {
+  const backdropEl = document.getElementById("socratic-viva-backdrop");
+  const modalEl = document.getElementById("socratic-viva-modal");
+  const targetLessonId = getActiveTutorLessonId();
+
+  socraticVivaState.isOpen = true;
+  if (backdropEl) {
+    backdropEl.classList.add("is-open");
+    backdropEl.setAttribute("aria-hidden", "false");
+  }
+  if (modalEl) {
+    modalEl.classList.add("is-open");
+    modalEl.setAttribute("aria-hidden", "false");
+  }
+
+  if (socraticVivaState.lessonId !== targetLessonId || socraticVivaState.transcript.length === 0) {
+    socraticVivaState.lessonId = targetLessonId;
+    startSocraticVivaSession();
+  } else {
+    renderSocraticVivaTranscript();
+  }
+}
+
+function closeSocraticVivaModal() {
+  socraticVivaState.isOpen = false;
+  const backdropEl = document.getElementById("socratic-viva-backdrop");
+  const modalEl = document.getElementById("socratic-viva-modal");
+  if (backdropEl) {
+    backdropEl.classList.remove("is-open");
+    backdropEl.setAttribute("aria-hidden", "true");
+  }
+  if (modalEl) {
+    modalEl.classList.remove("is-open");
+    modalEl.setAttribute("aria-hidden", "true");
+  }
+}
+
+/* ============================================================================
+   TÍNH NĂNG 9: SINH BÀI TẬP & FLASHCARD THÍCH ỨNG (mode: "adaptive_drill")
+   ============================================================================ */
+
+function renderAdaptiveQuizDrillSection() {
+  const secEl = document.getElementById("adaptive-quiz-drill-section");
+  const listEl = document.getElementById("adaptive-quiz-drill-list");
+  const scoreEl = document.getElementById("adaptive-quiz-drill-score");
+  const metaEl = document.getElementById("adaptive-quiz-drill-meta");
+  if (!secEl || !listEl) return;
+
+  secEl.classList.toggle("is-visible", adaptiveQuizDrillState.isVisible);
+  if (!adaptiveQuizDrillState.isVisible) return;
+
+  if (metaEl && adaptiveQuizDrillState.metaText) {
+    metaEl.textContent = adaptiveQuizDrillState.metaText;
+  }
+
+  const qs = adaptiveQuizDrillState.questions || [];
+  const correctCount = qs.filter(function (q) {
+    const chk = adaptiveQuizDrillState.checkedResults[q.id];
+    return chk && chk.isCorrect;
+  }).length;
+  if (scoreEl) {
+    scoreEl.textContent = correctCount + " / " + qs.length + " đúng";
+  }
+
+  if (adaptiveQuizDrillState.isGenerating) {
+    listEl.innerHTML =
+      '<div class="quiz-empty-state-card">' +
+        '<div class="quiz-empty-state-icon" aria-hidden="true">⏳</div>' +
+        '<h3 style="font-size:1rem;font-weight:700;color:var(--color-primary);margin-bottom:0.35rem;">AI đang biên soạn 5 câu hỏi tình huống biến thể...</h3>' +
+        '<p style="font-size:0.86rem;color:var(--text-secondary);">Hệ thống đang chuyển hóa lỗi sai của bạn thành các tình huống thực tiễn mới để tránh học vẹt.</p>' +
+      '</div>';
+    return;
+  }
+
+  if (qs.length === 0) {
+    listEl.innerHTML = "";
+    return;
+  }
+
+  const optKeys = ["A", "B", "C", "D"];
+  listEl.innerHTML = qs.map(function (q, idx) {
+    const selected = adaptiveQuizDrillState.selectedAnswers[q.id] || null;
+    const checked = adaptiveQuizDrillState.checkedResults[q.id] || null;
+    const isChecked = Boolean(checked);
+    const cardState = isChecked ? (checked.isCorrect ? " is-checked-correct" : " is-checked-wrong") : "";
+
+    const optsHtml = optKeys.map(function (k) {
+      const optText = q.options && q.options[k] ? q.options[k] : "";
+      if (!optText) return "";
+      let cls = "";
+      if (isChecked) {
+        if (k === q.correctAnswer) cls = " is-correct";
+        else if (k === checked.chosen && !checked.isCorrect) cls = " is-wrong";
+      } else if (selected === k) {
+        cls = " is-selected";
+      }
+      return (
+        '<button type="button" class="quiz-option-btn' + cls + '"' +
+          ' data-drill-action="select-option"' +
+          ' data-drill-q-id="' + escapeHtml(q.id) + '"' +
+          ' data-drill-opt="' + k + '"' +
+          (isChecked ? " disabled" : "") + '>' +
+          '<span class="quiz-option-key">' + k + '</span>' +
+          '<span class="quiz-option-content">' + escapeHtml(optText) + '</span>' +
+        '</button>'
+      );
+    }).join("");
+
+    const feedbackHtml = isChecked
+      ? (checked.isCorrect
+          ? '<span class="quiz-feedback-status status-correct">✓ Chính xác! Bạn đã nắm chắc bản chất khái niệm này.</span>'
+          : '<span class="quiz-feedback-status status-wrong">✕ Bạn chọn ' + escapeHtml(checked.chosen) + ' — Đáp án đúng là ' + escapeHtml(q.correctAnswer) + '.</span>')
+      : '<span class="quiz-feedback-status">' + (selected ? ('Đã chọn ' + selected + ' — Ấn "Kiểm tra"') : 'Chọn 1 phương án và ấn "Kiểm tra"') + '</span>';
+
+    const expItemsHtml = optKeys.map(function (k) {
+      const reason = q.optionExplanations && q.optionExplanations[k] ? q.optionExplanations[k] : "";
+      if (!reason) return "";
+      const isRightOpt = k === q.correctAnswer;
+      return '<div class="explanation-option-item ' + (isRightOpt ? "explain-correct" : "explain-wrong") + '"><strong>Phương án ' + k + ':</strong> ' + escapeHtml(reason) + '</div>';
+    }).join("");
+
+    return (
+      '<article class="quiz-card' + cardState + '">' +
+        '<div class="quiz-card-meta">' +
+          '<span class="quiz-question-number">Câu biến thể ' + String(idx + 1).padStart(2, "0") + '</span>' +
+          '<span class="quiz-topic-tag">✨ ' + escapeHtml(q.topic || "Ôn tập thích ứng") + '</span>' +
+        '</div>' +
+        '<h3 class="quiz-question-title">' + escapeHtml(q.question) + '</h3>' +
+        '<div class="quiz-options-grid" role="radiogroup">' + optsHtml + '</div>' +
+        '<div class="quiz-action-bar">' +
+          feedbackHtml +
+          '<div>' +
+            (isChecked
+              ? '<button type="button" class="btn btn-secondary btn-sm" data-drill-action="retry-question" data-drill-q-id="' + escapeHtml(q.id) + '">Làm lại</button>'
+              : '<button type="button" class="btn btn-primary btn-sm" data-drill-action="check-answer" data-drill-q-id="' + escapeHtml(q.id) + '">Kiểm tra</button>') +
+          '</div>' +
+        '</div>' +
+        '<div class="quiz-explanation-panel' + (isChecked ? " is-visible" : "") + '">' +
+          '<div class="explanation-header"><span>Phân tích bản chất tình huống biến thể</span></div>' +
+          '<p class="explanation-general-text">' + escapeHtml(q.generalExplanation || "") + '</p>' +
+          '<div class="explanation-breakdown-list">' + expItemsHtml + '</div>' +
+        '</div>' +
+      '</article>'
+    );
+  }).join("");
+}
+
+async function generateAdaptiveQuizDrill() {
+  if (adaptiveQuizDrillState.isGenerating) return;
+
+  const btn = document.getElementById("ai-generate-quiz-drill-btn");
+  const regenBtn = document.getElementById("adaptive-quiz-drill-regen-btn");
+  const mistakeIds = Array.from(mistakeQuestionIds).slice(-5);
+
+  const weakTopics = [];
+  mistakeIds.forEach(function (id) {
+    const q = ALL_QUIZ_QUESTIONS.find(function (item) { return item.id === id; });
+    if (q && q.topic && !weakTopics.includes(q.topic)) {
+      weakTopics.push(q.topic);
+    }
+  });
+
+  adaptiveQuizDrillState.isVisible = true;
+  adaptiveQuizDrillState.isGenerating = true;
+  adaptiveQuizDrillState.questions = [];
+  adaptiveQuizDrillState.selectedAnswers = {};
+  adaptiveQuizDrillState.checkedResults = {};
+  adaptiveQuizDrillState.metaText = mistakeIds.length > 0
+    ? ("Nhắm vào " + mistakeIds.length + " câu hay làm sai gần nhất" + (weakTopics.length > 0 ? (" (" + weakTopics.slice(0, 3).join(", ") + ")") : ""))
+    : "Đang sinh bộ câu hỏi tình huống trọng tâm theo chuyên ngành của bạn";
+
+  if (btn) btn.disabled = true;
+  if (regenBtn) regenBtn.disabled = true;
+  renderAdaptiveQuizDrillSection();
+
+  const secEl = document.getElementById("adaptive-quiz-drill-section");
+  if (secEl && typeof secEl.scrollIntoView === "function") {
+    secEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  try {
+    const res = await callServerlessAiEndpoint({
+      mode: "adaptive_drill",
+      drillType: "quiz",
+      mistakeIds: mistakeIds,
+      weakTopics: weakTopics,
+      missingKeywords: essayMissingKeywordsHistory.slice(-6),
+      chapterFilter: currentQuizChapterFilter,
+      studentMajor: activeStudentMajor
+    });
+
+    adaptiveQuizDrillState.questions = Array.isArray(res.items) ? res.items : [];
+    showFriendlyBanner("✨ Đã sinh xong 5 câu luyện tập biến thể mới!", "success", 3500);
+  } catch (err) {
+    console.error("[Adaptive Quiz Drill Error]", err);
+    adaptiveQuizDrillState.isVisible = false;
+    showFriendlyBanner("⚠ " + (err && err.message ? err.message : "Chưa thể sinh bộ câu hỏi biến thể lúc này."), "warning");
+  } finally {
+    adaptiveQuizDrillState.isGenerating = false;
+    if (btn) btn.disabled = false;
+    if (regenBtn) regenBtn.disabled = false;
+    renderAdaptiveQuizDrillSection();
+  }
+}
+
+async function generateAdaptiveFlashcardsDrill() {
+  const btn = document.getElementById("ai-generate-fc-drill-btn");
+  if (!btn || btn.disabled) return;
+
+  const originalLabel = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = "⏳ AI đang tạo thẻ ôn điểm yếu...";
+
+  const mistakeIds = Array.from(mistakeQuestionIds).slice(-5);
+  const weakTopics = [];
+  mistakeIds.forEach(function (id) {
+    const q = ALL_QUIZ_QUESTIONS.find(function (item) { return item.id === id; });
+    if (q && q.topic && !weakTopics.includes(q.topic)) {
+      weakTopics.push(q.topic);
+    }
+  });
+
+  try {
+    const res = await callServerlessAiEndpoint({
+      mode: "adaptive_drill",
+      drillType: "flashcards",
+      mistakeIds: mistakeIds,
+      weakTopics: weakTopics,
+      missingKeywords: essayMissingKeywordsHistory.slice(-8),
+      studentMajor: activeStudentMajor
+    });
+
+    const newItems = (Array.isArray(res.items) ? res.items : []).map(function (item) {
+      return {
+        id: item.id,
+        chapterId: "ai_weakness",
+        chapter: "✨ AI ôn điểm yếu",
+        front: item.term,
+        term: item.term,
+        definition: item.definition,
+        methodology: item.methodology,
+        isAiGenerated: true
+      };
+    });
+
+    if (newItems.length > 0) {
+      const prevCount = ALL_FLASHCARDS.length + aiGeneratedFlashcards.length;
+      aiGeneratedFlashcards = aiGeneratedFlashcards.concat(newItems).slice(-25);
+      persistAiFlashcardsForUser();
+
+      fcChapterFilter = "all";
+      document.querySelectorAll(".fc-chap-filter-btn").forEach(function (b) {
+        const isAll = b.getAttribute("data-fc-chapter") === "all";
+        b.className = isAll ? "btn btn-primary btn-sm fc-chap-filter-btn" : "btn btn-secondary btn-sm fc-chap-filter-btn";
+      });
+
+      rebuildFlashcardsDeck(false);
+      const jumpIdx = fcFilteredList.findIndex(function (c) { return c.id === newItems[0].id; });
+      if (jumpIdx !== -1) {
+        fcCurrentIndex = jumpIdx;
+      } else if (prevCount < fcFilteredList.length) {
+        fcCurrentIndex = prevCount;
+      }
+      fcIsFlipped = false;
+      renderActiveFlashcard();
+
+      showFriendlyBanner("✨ Đã tạo " + newItems.length + " thẻ ghi nhớ mới từ lỗ hổng kiến thức và trộn vào bộ thẻ!", "success", 4000);
+    }
+  } catch (err) {
+    console.error("[Adaptive Flashcards Error]", err);
+    showFriendlyBanner("⚠ " + (err && err.message ? err.message : "Chưa thể tạo thẻ ghi nhớ AI lúc này."), "warning");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = originalLabel;
   }
 }
 
@@ -5749,6 +6676,9 @@ function bindUIEventListeners() {
       closeGlobalSearchDropdown();
       setMobileSidebarOpen(false);
       setMockBottomDrawerOpen(false);
+      if (socraticVivaState.isOpen) {
+        closeSocraticVivaModal();
+      }
     }
   });
 
@@ -5768,11 +6698,26 @@ function bindUIEventListeners() {
     });
   }
 
-  // 10. Sự kiện Widget Trợ giảng AI nội bộ bám sát bài học (#ai-chat-container)
+  // 10. Sự kiện Bộ chọn Chuyên ngành (Header & AI Tutor)
+  const headerMajorSelect = document.getElementById("student-major-select");
+  const tutorMajorSelect = document.getElementById("ai-tutor-major-select");
+  if (headerMajorSelect) {
+    headerMajorSelect.addEventListener("change", function () {
+      handleStudentMajorChange(headerMajorSelect.value);
+    });
+  }
+  if (tutorMajorSelect) {
+    tutorMajorSelect.addEventListener("change", function () {
+      handleStudentMajorChange(tutorMajorSelect.value);
+    });
+  }
+
+  // 11. Sự kiện Widget Trợ giảng AI theo chuyên đề & Nút "📌 Ghim vào Ghi chú"
   const aiFabBtn = document.getElementById("ai-tutor-fab-btn");
   const aiCloseBtn = document.getElementById("ai-tutor-close-btn");
   const aiClearBtn = document.getElementById("ai-tutor-clear-btn");
   const aiChipsWrap = document.getElementById("ai-tutor-chips");
+  const aiMessagesWrap = document.getElementById("ai-tutor-messages");
   const aiForm = document.getElementById("ai-tutor-form");
   const aiInput = document.getElementById("ai-tutor-input");
 
@@ -5787,10 +6732,22 @@ function bindUIEventListeners() {
     });
   }
   if (aiClearBtn) {
-    aiClearBtn.addEventListener("click", function () {
+    aiClearBtn.addEventListener("click", async function () {
       if (aiTutorState.isSending) return;
-      aiTutorState.history = [];
+      const lid = getActiveTutorLessonId();
+      aiTutorState.historiesByLesson[lid] = [];
+      await persistAiChatForLesson(lid);
       renderAiTutorWelcomeMessage();
+    });
+  }
+  if (aiMessagesWrap) {
+    aiMessagesWrap.addEventListener("click", function (e) {
+      const pinBtn = e.target.closest("[data-ai-pin-idx]");
+      if (!pinBtn) return;
+      const idx = parseInt(pinBtn.getAttribute("data-ai-pin-idx"), 10);
+      if (!isNaN(idx)) {
+        pinAiResponseToLessonNote(idx, pinBtn);
+      }
     });
   }
   if (aiChipsWrap) {
@@ -5819,6 +6776,128 @@ function bindUIEventListeners() {
       }
     });
   }
+
+  // 12. Sự kiện Phòng Vấn Đáp Socratic cùng Giám khảo AI
+  const openVivaBtn = document.getElementById("open-socratic-viva-btn");
+  const closeVivaBtn = document.getElementById("socratic-viva-close-btn");
+  const restartVivaBtn = document.getElementById("socratic-viva-restart-btn");
+  const vivaBackdrop = document.getElementById("socratic-viva-backdrop");
+  const vivaForm = document.getElementById("socratic-viva-form");
+  const vivaInput = document.getElementById("socratic-viva-input");
+  const vivaResultCard = document.getElementById("socratic-viva-result-card");
+
+  if (openVivaBtn) {
+    openVivaBtn.addEventListener("click", openSocraticVivaModal);
+  }
+  if (closeVivaBtn) {
+    closeVivaBtn.addEventListener("click", closeSocraticVivaModal);
+  }
+  if (vivaBackdrop) {
+    vivaBackdrop.addEventListener("click", closeSocraticVivaModal);
+  }
+  if (restartVivaBtn) {
+    restartVivaBtn.addEventListener("click", function () {
+      if (socraticVivaState.isSending) return;
+      resetSocraticVivaStateForLesson(getActiveTutorLessonId());
+      startSocraticVivaSession();
+    });
+  }
+  if (vivaResultCard) {
+    vivaResultCard.addEventListener("click", function (e) {
+      const btn = e.target.closest('[data-viva-action="restart"]');
+      if (!btn || socraticVivaState.isSending) return;
+      resetSocraticVivaStateForLesson(getActiveTutorLessonId());
+      startSocraticVivaSession();
+    });
+  }
+  if (vivaForm) {
+    vivaForm.addEventListener("submit", function (e) {
+      e.preventDefault();
+      if (vivaInput) {
+        submitSocraticVivaReply(vivaInput.value);
+      }
+    });
+  }
+  if (vivaInput) {
+    vivaInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        submitSocraticVivaReply(vivaInput.value);
+      }
+    });
+  }
+
+  // 13. Sự kiện Luyện tập thích ứng (Quiz biến thể & Flashcard điểm yếu)
+  const aiQuizDrillBtn = document.getElementById("ai-generate-quiz-drill-btn");
+  const aiQuizDrillRegenBtn = document.getElementById("adaptive-quiz-drill-regen-btn");
+  const aiQuizDrillCloseBtn = document.getElementById("adaptive-quiz-drill-close-btn");
+  const aiQuizDrillList = document.getElementById("adaptive-quiz-drill-list");
+  const aiFcDrillBtn = document.getElementById("ai-generate-fc-drill-btn");
+  const aiFcClearBtn = document.getElementById("ai-clear-fc-drill-btn");
+
+  if (aiQuizDrillBtn) {
+    aiQuizDrillBtn.addEventListener("click", generateAdaptiveQuizDrill);
+  }
+  if (aiQuizDrillRegenBtn) {
+    aiQuizDrillRegenBtn.addEventListener("click", generateAdaptiveQuizDrill);
+  }
+  if (aiQuizDrillCloseBtn) {
+    aiQuizDrillCloseBtn.addEventListener("click", function () {
+      adaptiveQuizDrillState.isVisible = false;
+      renderAdaptiveQuizDrillSection();
+    });
+  }
+  if (aiQuizDrillList) {
+    aiQuizDrillList.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-drill-action]");
+      if (!btn) return;
+      const action = btn.getAttribute("data-drill-action");
+      const qId = btn.getAttribute("data-drill-q-id") || "";
+      const qObj = adaptiveQuizDrillState.questions.find(function (item) { return item.id === qId; });
+      if (!qObj) return;
+
+      if (action === "select-option") {
+        if (adaptiveQuizDrillState.checkedResults[qId]) return;
+        adaptiveQuizDrillState.selectedAnswers[qId] = btn.getAttribute("data-drill-opt") || "";
+        renderAdaptiveQuizDrillSection();
+      } else if (action === "check-answer") {
+        const chosen = adaptiveQuizDrillState.selectedAnswers[qId];
+        if (!chosen) {
+          showFriendlyBanner("⚠ Vui lòng chọn một phương án (A, B, C hoặc D) trước khi Kiểm tra!", "warning", 3000);
+          return;
+        }
+        adaptiveQuizDrillState.checkedResults[qId] = {
+          chosen: chosen,
+          isCorrect: chosen === qObj.correctAnswer
+        };
+        renderAdaptiveQuizDrillSection();
+        recordStudyActivityForStreak("quiz", 1);
+      } else if (action === "retry-question") {
+        delete adaptiveQuizDrillState.selectedAnswers[qId];
+        delete adaptiveQuizDrillState.checkedResults[qId];
+        renderAdaptiveQuizDrillSection();
+      }
+    });
+  }
+
+  if (aiFcDrillBtn) {
+    aiFcDrillBtn.addEventListener("click", generateAdaptiveFlashcardsDrill);
+  }
+  if (aiFcClearBtn) {
+    aiFcClearBtn.addEventListener("click", function () {
+      aiGeneratedFlashcards = [];
+      persistAiFlashcardsForUser();
+      if (fcChapterFilter === "ai_weakness") {
+        fcChapterFilter = "all";
+        document.querySelectorAll(".fc-chap-filter-btn").forEach(function (b) {
+          const isAll = b.getAttribute("data-fc-chapter") === "all";
+          b.className = isAll ? "btn btn-primary btn-sm fc-chap-filter-btn" : "btn btn-secondary btn-sm fc-chap-filter-btn";
+        });
+      }
+      rebuildFlashcardsDeck(false);
+      showFriendlyBanner("Đã xóa các thẻ ghi nhớ AI tạo thêm.", "info", 3000);
+    });
+  }
 }
 
 /* ============================================================================
@@ -5841,6 +6920,8 @@ document.addEventListener("DOMContentLoaded", function () {
     syncStudentIdentityUI(user);
     loadQuizSessionForUser(user.uid);
     loadEssayDraftsForUser(user.uid);
+    loadMissingKeywordsForUser(user.uid);
+    loadAiFlashcardsForUser(user.uid);
 
     // Tải song song dữ liệu môn học từ ./data.json và các trạng thái tự học cá nhân
     await Promise.all([
@@ -5848,7 +6929,8 @@ document.addEventListener("DOMContentLoaded", function () {
       loadFlashcardStateForUser(user.uid),
       loadMistakeQuestionIdsForUser(user.uid),
       loadLastReadingStateForUser(user.uid),
-      loadStudyStreakForUser(user.uid)
+      loadStudyStreakForUser(user.uid),
+      loadStudentMajorForUser(user.uid)
     ]);
 
     studentProgressMap = progressData || {};
@@ -5865,12 +6947,12 @@ document.addEventListener("DOMContentLoaded", function () {
       selectLesson(currentLessonId, { skipSaveReading: true });
     } else {
       updateProgressCounters();
+      loadAiChatForLesson(getActiveTutorLessonId());
     }
 
     isInitialLessonBootstrap = false;
     renderResumeReadingBanner();
     renderLearningJourneyView();
-    renderAiTutorWelcomeMessage();
     updateAiTutorContextBadge();
 
     // Nếu sinh viên lỡ nhấn F5 khi đang thi thử dở, tự động khôi phục phiên thi từ sessionStorage

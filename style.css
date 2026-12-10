@@ -4361,3 +4361,460 @@ ul {
     font-size: 0.84rem;
   }
 }
+
+
+/* ==========================================================================
+   12. NÂNG CẤP AI CHUYÊN SÂU: CHUYÊN NGÀNH, VẤN ĐÁP SOCRATIC, BÀI TẬP BIẾN THỂ & GHIM GHI CHÚ
+   ========================================================================== */
+
+/* 12A. Bộ chọn Chuyên ngành trên Header & Khung Trợ giảng AI */
+.header-major-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  background-color: #F8FAFC;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 0.2rem 0.65rem;
+}
+
+.header-major-label {
+  font-size: 0.75rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.header-major-select {
+  border: none;
+  background: transparent;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--color-primary);
+  cursor: pointer;
+  outline: none;
+  max-width: 165px;
+}
+
+@media (max-width: 820px) {
+  .header-major-picker {
+    display: none;
+  }
+}
+
+.ai-tutor-major-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.9rem;
+  background-color: #EEF2FF;
+  border-bottom: 1px solid #DBEAFE;
+  flex-shrink: 0;
+}
+
+.ai-tutor-major-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--color-primary);
+  white-space: nowrap;
+}
+
+.ai-tutor-major-select {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  padding: 0 0.5rem;
+  border-radius: 7px;
+  border: 1px solid #BFDBFE;
+  background-color: #FFFFFF;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text-main);
+  cursor: pointer;
+  outline: none;
+}
+
+.ai-tutor-major-select:focus {
+  border-color: var(--color-primary-active);
+}
+
+/* 12B. Nút "📌 Ghim vào Ghi chú" dưới bong bóng Trợ giảng AI */
+.ai-bubble-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin-top: 0.55rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--border-color);
+}
+
+.ai-pin-note-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.24rem 0.62rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: #F8FAFC;
+  color: var(--color-primary);
+  border: 1px solid #CBD5E1;
+  transition: all var(--transition);
+}
+
+.ai-pin-note-btn:hover:not(:disabled) {
+  background-color: var(--bg-active-nav);
+  border-color: var(--color-primary-active);
+}
+
+.ai-pin-note-btn.is-pinned {
+  background-color: var(--color-success-soft);
+  color: var(--color-success);
+  border-color: #86EFAC;
+}
+
+/* 12C. Nút & Khu vực Luyện tập biến thể thích ứng (Adaptive Drill) */
+.btn-ai-drill {
+  background: linear-gradient(135deg, #4F46E5 0%, #2563EB 100%);
+  color: #FFFFFF;
+  border: none;
+  box-shadow: 0 2px 8px rgba(79, 70, 229, 0.24);
+}
+
+.btn-ai-drill:hover:not(:disabled) {
+  background: linear-gradient(135deg, #4338CA 0%, #1D4ED8 100%);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(79, 70, 229, 0.34);
+}
+
+.adaptive-drill-section {
+  display: none;
+  background: linear-gradient(180deg, #F5F7FF 0%, #FFFFFF 100%);
+  border: 1.5px solid #C7D2FE;
+  border-radius: 18px;
+  padding: 1.25rem 1.35rem;
+  margin-bottom: 1.5rem;
+  box-shadow: var(--shadow-sm);
+}
+
+.adaptive-drill-section.is-visible {
+  display: block;
+  animation: fadeInView 0.2s ease-out;
+}
+
+.adaptive-drill-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.85rem;
+  padding-bottom: 1rem;
+  margin-bottom: 1rem;
+  border-bottom: 1px solid #E0E7FF;
+}
+
+.adaptive-drill-title {
+  font-size: 1.08rem;
+  font-weight: 800;
+  color: var(--color-primary);
+  margin: 0.35rem 0 0.2rem;
+}
+
+.adaptive-drill-meta {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
+.adaptive-drill-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.adaptive-drill-score-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.32rem 0.78rem;
+  border-radius: 999px;
+  background-color: #DBEAFE;
+  color: #1E40AF;
+  font-size: 0.8rem;
+  font-weight: 800;
+}
+
+/* 12D. Giám khảo Vấn đáp ngược Socratic (Nút & Modal chuyên biệt) */
+.btn-viva {
+  background: linear-gradient(135deg, #EA580C 0%, #D97706 100%);
+  color: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(234, 88, 12, 0.24);
+}
+
+.btn-viva:hover:not(:disabled) {
+  background: linear-gradient(135deg, #C2410C 0%, #B45309 100%);
+  transform: translateY(-1px);
+}
+
+.socratic-viva-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background-color: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(3px);
+  z-index: 9995;
+}
+
+.socratic-viva-backdrop.is-open {
+  display: block;
+  animation: fadeInView 0.16s ease-out;
+}
+
+.socratic-viva-modal {
+  display: none;
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 720px;
+  max-width: calc(100vw - 24px);
+  height: 82vh;
+  max-height: 760px;
+  background-color: #FFFFFF;
+  border: 1px solid #CBD5E1;
+  border-radius: 20px;
+  box-shadow: 0 24px 54px rgba(15, 23, 42, 0.28);
+  z-index: 9998;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.socratic-viva-modal.is-open {
+  display: flex;
+  animation: fadeInView 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.socratic-viva-header {
+  background: linear-gradient(135deg, #1E3A8A 0%, #312E81 100%);
+  color: #FFFFFF;
+  padding: 0.95rem 1.2rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-shrink: 0;
+}
+
+.socratic-viva-header-info {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.socratic-viva-emblem {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background-color: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.2rem;
+  flex-shrink: 0;
+}
+
+.socratic-viva-title-wrap {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.socratic-viva-title {
+  font-size: 0.98rem;
+  font-weight: 800;
+  line-height: 1.3;
+}
+
+.socratic-viva-meta {
+  font-size: 0.75rem;
+  color: #DBEAFE;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.socratic-viva-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.socratic-viva-stepper {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  padding: 0.65rem 1.2rem;
+  background-color: #F8FAFC;
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.viva-step-pill {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 0.24rem 0.68rem;
+  border-radius: 999px;
+  background-color: #E2E8F0;
+  color: var(--text-secondary);
+  transition: all var(--transition);
+}
+
+.viva-step-pill.is-active {
+  background-color: var(--color-primary-active);
+  color: #FFFFFF;
+}
+
+.viva-step-pill.is-done {
+  background-color: var(--color-success-soft);
+  color: var(--color-success);
+}
+
+.socratic-viva-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: 1.1rem 1.25rem;
+  background-color: #F8FAFC;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.viva-bubble {
+  max-width: 90%;
+  padding: 0.85rem 1rem;
+  border-radius: 14px;
+  font-size: 0.88rem;
+  line-height: 1.65;
+  word-wrap: break-word;
+}
+
+.viva-bubble.is-examiner {
+  align-self: flex-start;
+  background-color: #FFFFFF;
+  color: var(--text-main);
+  border: 1px solid var(--border-color);
+  border-left: 4px solid var(--color-primary-active);
+  box-shadow: var(--shadow-xs);
+}
+
+.viva-bubble.is-student {
+  align-self: flex-end;
+  background-color: #1E3A8A;
+  color: #FFFFFF;
+}
+
+.viva-turn-badge {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--color-primary-active);
+  margin-bottom: 0.35rem;
+}
+
+.viva-critique-box {
+  margin-top: 0.65rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 9px;
+  background-color: #FFFBEB;
+  border: 1px solid #FDE68A;
+  font-size: 0.81rem;
+  color: #78350F;
+}
+
+.socratic-viva-result-card {
+  display: none;
+  margin: 0 1.25rem 0.9rem;
+  padding: 1rem 1.15rem;
+  border-radius: 14px;
+  background: linear-gradient(135deg, #FFFFFF 0%, #EFF6FF 100%);
+  border: 1.5px solid #93C5FD;
+  max-height: 240px;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.socratic-viva-result-card.is-visible {
+  display: block;
+  animation: fadeInView 0.2s ease-out;
+}
+
+.socratic-viva-input-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.65rem;
+  padding: 0.85rem 1.2rem;
+  background-color: #FFFFFF;
+  border-top: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.socratic-viva-textarea {
+  flex: 1;
+  min-height: 48px;
+  max-height: 120px;
+  padding: 0.6rem 0.85rem;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background-color: #F8FAFC;
+  font-size: 0.87rem;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.socratic-viva-textarea:focus {
+  border-color: var(--color-primary-active);
+  background-color: #FFFFFF;
+}
+
+.socratic-viva-send-btn {
+  height: 44px;
+  padding: 0 1.05rem;
+  border-radius: 10px;
+  background-color: var(--color-primary-active);
+  color: #FFFFFF;
+  font-size: 0.85rem;
+  font-weight: 700;
+  flex-shrink: 0;
+  transition: background-color var(--transition);
+}
+
+.socratic-viva-send-btn:hover:not(:disabled) {
+  background-color: #1D4ED8;
+}
+
+.socratic-viva-send-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@media (max-width: 640px) {
+  .socratic-viva-modal {
+    height: 90vh;
+    max-height: 90vh;
+  }
+  .socratic-viva-input-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .socratic-viva-send-btn {
+    width: 100%;
+  }
+}
