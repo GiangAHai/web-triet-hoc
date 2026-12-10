@@ -861,6 +861,13 @@
                     <div id="mock-exam-history-list" style="font-size:0.84rem;color:var(--text-muted);margin-top:0.4rem;">
                       Chưa có bài thi thử nào được lưu.
                     </div>
+                    <div id="mock-history-feedback-viewer" class="mock-history-feedback-viewer" style="display:none;" aria-live="polite">
+                      <div class="mock-history-feedback-topbar">
+                        <span id="mock-history-feedback-heading" class="mock-history-feedback-heading">🦉 Nhận xét của Cú Phi</span>
+                        <button type="button" class="btn btn-secondary btn-sm" id="mock-history-feedback-close-btn">Đóng ✕</button>
+                      </div>
+                      <div id="mock-history-feedback-body"></div>
+                    </div>
                   </div>
                 </div>
 
@@ -924,6 +931,9 @@
                 <!-- Màn hình 2C: Kết quả & Chữa bài chi tiết sau khi nộp bài -->
                 <div id="mock-exam-result-view" style="display:none;">
                   <div id="mock-exam-hero-card-container" class="test-result-hero-host" aria-live="polite"></div>
+
+                  <div class="diag-report-chapters-bars mock-exam-chapters-bars" id="mock-exam-chapters-bars" aria-live="polite"></div>
+                  <section class="diag-ai-report-section mock-ai-report-section" id="mock-exam-ai-report-container" aria-live="polite"></section>
 
                   <div class="mock-review-filter-bar" id="mock-review-filter-bar">
                     <span style="font-size:0.84rem;font-weight:700;color:var(--text-secondary);">Chế độ xem chữa bài chi tiết:</span>
@@ -1470,6 +1480,9 @@
           </div>
         </div>
         <div class="ai-tutor-header-actions">
+          <button type="button" class="ai-tutor-keys-toggle-btn" id="ai-tutor-keys-btn" aria-expanded="false" aria-controls="ai-tutor-keys-drawer" title="Cài đặt danh sách nhiều Gemini API Key">
+            🔑 API Keys
+          </button>
           <button type="button" class="ai-tutor-icon-btn" id="ai-tutor-clear-btn" title="Làm mới cuộc trò chuyện" aria-label="Xóa lịch sử trò chuyện hiện tại">
             ↻
           </button>
@@ -1493,6 +1506,30 @@
         </select>
       </div>
 
+      <div class="ai-tutor-keys-drawer" id="ai-tutor-keys-drawer" aria-hidden="true">
+        <div class="ai-tutor-keys-header">
+          <label for="ai-tutor-keys-input" class="ai-tutor-keys-label">🔑 Danh sách Gemini API Key (cách nhau dấu phẩy)</label>
+          <span class="ai-tutor-keys-count-badge" id="ai-tutor-keys-count">Đang nạp: 0 API Key</span>
+        </div>
+        <textarea
+          id="ai-tutor-keys-input"
+          class="ai-tutor-keys-textarea"
+          rows="2"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Dán 1 hoặc nhiều Key cách nhau dấu phẩy (VD: AQ.Ab8..., AIzaSy..., AIzaSy...)"
+          aria-label="Nhập danh sách Gemini API Key cách nhau bởi dấu phẩy"
+        ></textarea>
+        <p class="ai-tutor-keys-hint">
+          Tự động xoay vòng &amp; đổi Key khi gặp lỗi hạn mức (429). Để trống để dùng Key mặc định trên Cloudflare.
+        </p>
+        <div class="ai-tutor-keys-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="ai-tutor-keys-save-btn">💾 Lưu danh sách Key</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="ai-tutor-keys-clear-btn">Xóa Key</button>
+          <span class="ai-tutor-keys-status" id="ai-tutor-keys-status" aria-live="polite"></span>
+        </div>
+      </div>
+
       <div class="ai-tutor-messages" id="ai-tutor-messages" aria-live="polite"></div>
 
       <div class="ai-tutor-chips" id="ai-tutor-chips" aria-label="Gợi ý câu hỏi nhanh">
@@ -1513,7 +1550,7 @@
           class="ai-tutor-textarea"
           rows="1"
           maxlength="2000"
-          placeholder="Hỏi Cú Phi bất cứ điều gì về chuyên đề đang mở..."
+          placeholder="Nhắn hỏi bài hoặc tâm sự cùng Cú Phi..."
           aria-label="Nhập câu hỏi gửi Cú Phi"
         ></textarea>
         <button type="submit" class="ai-tutor-send-btn" id="ai-tutor-send-btn" aria-label="Gửi câu hỏi">
@@ -1522,17 +1559,30 @@
       </form>
     </div>
 
-    <button
-      type="button"
-      class="ai-tutor-fab"
-      id="ai-tutor-fab-btn"
-      aria-expanded="false"
-      aria-controls="ai-tutor-panel"
-      aria-label="Mở khung trò chuyện với Cú Phi"
-    >
-      <span class="ai-tutor-fab-avatar" id="ai-tutor-fab-avatar" aria-hidden="true"></span>
-      <span class="ai-tutor-fab-label">Hỏi Cú Phi</span>
-    </button>
+    <div class="cuphi-floating-dock" id="cuphi-floating-dock">
+      <div class="cuphi-speech-bubble" id="cuphi-speech-bubble" role="status" aria-live="polite">
+        <button type="button" class="cuphi-speech-body-btn" id="cuphi-speech-open-btn" title="Bấm để trò chuyện cùng Cú Phi">
+          <span class="cuphi-speech-kicker">🦉 Cú Phi nhắn bạn</span>
+          <span class="cuphi-speech-text" id="cuphi-speech-text">Chào bạn! Hôm nay Cú Phi đồng hành cùng bạn chinh phục mục tiêu 10 câu hỏi nhé! 💪</span>
+        </button>
+        <div class="cuphi-speech-controls">
+          <button type="button" class="cuphi-speech-ctrl-btn" id="cuphi-speech-next-btn" title="Xem lời cổ vũ khác" aria-label="Đổi lời cổ vũ khác">↻</button>
+          <button type="button" class="cuphi-speech-ctrl-btn" id="cuphi-speech-close-btn" title="Ẩn bong bóng thoại" aria-label="Ẩn bong bóng thoại Cú Phi">×</button>
+        </div>
+      </div>
+
+      <button
+        type="button"
+        class="ai-tutor-fab cuphi-mascot-fab"
+        id="ai-tutor-fab-btn"
+        aria-expanded="false"
+        aria-controls="ai-tutor-panel"
+        aria-label="Mở khung trò chuyện với Cú Phi"
+      >
+        <span class="ai-tutor-fab-avatar cuphi-mascot-fab-avatar" id="ai-tutor-fab-avatar" aria-hidden="true"></span>
+        <span class="ai-tutor-fab-label cuphi-mascot-fab-pill">Hỏi Cú Phi</span>
+      </button>
+    </div>
   </div>
 
   <!-- Kết nối ES Module với ./app.js (tự động import ./firebase-config.js và ./auth.js) -->

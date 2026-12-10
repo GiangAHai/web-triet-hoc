@@ -441,6 +441,138 @@ function formatAiSafeRichHtml(rawText) {
   return blocks.length > 0 ? blocks.join("") : "<p>" + escapeHtml(rawText) + "</p>";
 }
 
+const CUSTOM_GEMINI_KEYS_STORAGE_KEY = "triethoc_custom_gemini_keys";
+
+function parseCustomGeminiKeysInput(rawText) {
+  if (typeof rawText !== "string") return [];
+  const trimmed = rawText.slice(0, 4096).trim();
+  if (!trimmed) return [];
+
+  const seen = new Set();
+  const parsed = [];
+  trimmed.split(/[\r\n,]+/).forEach(function (part) {
+    const clean = part.trim().replace(/^["']+|["']+$/g, "");
+    if (!clean || seen.has(clean)) return;
+    if (!/^[\x21-\x7E]{10,256}$/.test(clean)) return;
+    seen.add(clean);
+    parsed.push(clean);
+  });
+  return parsed.slice(0, 20);
+}
+
+function getSavedCustomGeminiKeys() {
+  try {
+    return parseCustomGeminiKeysInput(localStorage.getItem(CUSTOM_GEMINI_KEYS_STORAGE_KEY) || "");
+  } catch (e) {
+    return [];
+  }
+}
+
+function getCustomGeminiKeysHeaderValue() {
+  return getSavedCustomGeminiKeys().join(",");
+}
+
+function syncCustomApiKeysCounterUI(rawTextCandidate, savedKeysCountOverride) {
+  const inputEl = document.getElementById("ai-tutor-keys-input");
+  const countEl = document.getElementById("ai-tutor-keys-count");
+  const toggleBtn = document.getElementById("ai-tutor-keys-btn");
+
+  const draftKeys = typeof rawTextCandidate === "string"
+    ? parseCustomGeminiKeysInput(rawTextCandidate)
+    : parseCustomGeminiKeysInput(inputEl ? inputEl.value : "");
+  const savedCount = typeof savedKeysCountOverride === "number"
+    ? savedKeysCountOverride
+    : getSavedCustomGeminiKeys().length;
+
+  if (countEl) {
+    countEl.textContent = draftKeys.length > 0
+      ? ("Đang nạp: " + draftKeys.length + " API Key")
+      : "Đang nạp: 0 API Key (dùng mặc định máy chủ)";
+    countEl.classList.toggle("has-keys", draftKeys.length > 0);
+  }
+  if (toggleBtn) {
+    toggleBtn.classList.toggle("has-custom-keys", savedCount > 0);
+    toggleBtn.textContent = savedCount > 0 ? ("🔑 API Keys (" + savedCount + ")") : "🔑 API Keys";
+  }
+}
+
+function hydrateCustomApiKeysDrawerUI() {
+  const inputEl = document.getElementById("ai-tutor-keys-input");
+  const statusEl = document.getElementById("ai-tutor-keys-status");
+  const savedKeys = getSavedCustomGeminiKeys();
+  if (inputEl) {
+    inputEl.value = savedKeys.join(", ");
+  }
+  if (statusEl) {
+    statusEl.textContent = savedKeys.length > 0
+      ? ("Đã lưu " + savedKeys.length + " Key")
+      : "";
+  }
+  syncCustomApiKeysCounterUI(savedKeys.join(", "), savedKeys.length);
+}
+
+function setApiKeysDrawerOpen(isOpen) {
+  const drawerEl = document.getElementById("ai-tutor-keys-drawer");
+  const toggleBtn = document.getElementById("ai-tutor-keys-btn");
+  const openFlag = Boolean(isOpen);
+  if (drawerEl) {
+    drawerEl.classList.toggle("is-open", openFlag);
+    drawerEl.setAttribute("aria-hidden", openFlag ? "false" : "true");
+  }
+  if (toggleBtn) {
+    toggleBtn.setAttribute("aria-expanded", openFlag ? "true" : "false");
+    toggleBtn.classList.toggle("is-active", openFlag);
+  }
+  if (openFlag) {
+    syncCustomApiKeysCounterUI();
+  }
+}
+
+function saveCustomApiKeysFromInput() {
+  const inputEl = document.getElementById("ai-tutor-keys-input");
+  const statusEl = document.getElementById("ai-tutor-keys-status");
+  const rawVal = inputEl ? inputEl.value : "";
+  const cleanedKeys = parseCustomGeminiKeysInput(rawVal);
+
+  try {
+    if (cleanedKeys.length > 0) {
+      localStorage.setItem(CUSTOM_GEMINI_KEYS_STORAGE_KEY, cleanedKeys.join(","));
+    } else {
+      localStorage.removeItem(CUSTOM_GEMINI_KEYS_STORAGE_KEY);
+    }
+  } catch (e) {}
+
+  if (inputEl) {
+    inputEl.value = cleanedKeys.join(", ");
+  }
+  if (statusEl) {
+    statusEl.textContent = cleanedKeys.length > 0
+      ? ("✓ Đã lưu " + cleanedKeys.length + " Key")
+      : "✓ Đã chuyển về Key máy chủ";
+  }
+  syncCustomApiKeysCounterUI(cleanedKeys.join(", "), cleanedKeys.length);
+
+  showFriendlyBanner(
+    cleanedKeys.length > 0
+      ? ("🔑 Đã lưu " + cleanedKeys.length + " Gemini API Key vào trình duyệt (tự động xoay vòng khi gửi AI)!")
+      : "🔑 Đã xóa Key cá nhân — Cú Phi sẽ dùng cấu hình Key mặc định trên Cloudflare.",
+    "success",
+    4000
+  );
+}
+
+function clearCustomApiKeys() {
+  const inputEl = document.getElementById("ai-tutor-keys-input");
+  const statusEl = document.getElementById("ai-tutor-keys-status");
+  try {
+    localStorage.removeItem(CUSTOM_GEMINI_KEYS_STORAGE_KEY);
+  } catch (e) {}
+  if (inputEl) inputEl.value = "";
+  if (statusEl) statusEl.textContent = "Đã xóa danh sách Key";
+  syncCustomApiKeysCounterUI("", 0);
+  showFriendlyBanner("Đã xóa danh sách API Key cá nhân; Cú Phi sẽ dùng Key trên Cloudflare.", "info", 3500);
+}
+
 /**
  * Gọi Cloudflare Pages Function (/api/ai) kèm Firebase ID Token xác thực tự động
  */
@@ -451,12 +583,17 @@ async function callServerlessAiEndpoint(payload) {
   }
 
   async function doPost(token) {
+    const reqHeaders = {
+      "Content-Type": "application/json",
+      "Authorization": "Bearer " + token
+    };
+    const customKeysHeader = getCustomGeminiKeysHeaderValue();
+    if (customKeysHeader) {
+      reqHeaders["X-Custom-Gemini-Keys"] = customKeysHeader;
+    }
     return fetch("./api/ai", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Authorization": "Bearer " + token
-      },
+      headers: reqHeaders,
       body: JSON.stringify(payload)
     });
   }
@@ -519,6 +656,10 @@ function switchDashboardView(targetViewId, options) {
     triggerOverviewRoadmapAnimation();
   }
 
+  if (targetViewId === "view-materials") {
+    updateCuPhiSpeechBubble("materials");
+  }
+
   updateAiTutorContextBadge();
 }
 
@@ -557,6 +698,7 @@ function syncStudentIdentityUI(user) {
       guardAvatarEl.src = DEFAULT_AVATAR_SVG;
     };
   }
+  updateCuPhiSpeechBubble("welcome");
 }
 
 function resolveOverviewInProgressLessonId(lessonKeys) {
@@ -1429,6 +1571,10 @@ function selectLesson(lessonId, options) {
   renderRoadmapChapters();
   updateProgressCounters();
   updateAiTutorContextBadge();
+  renderCuPhiCompanionWidgets();
+  if (!isInitialLessonBootstrap && currentActiveViewId === "view-materials") {
+    updateCuPhiSpeechBubble("materials");
+  }
 
   if (!opts.skipSaveReading && !isInitialLessonBootstrap && activeStudentUser) {
     const pdfPanel = document.getElementById("tab-panel-pdf");
@@ -1482,6 +1628,7 @@ async function handleToggleCompleteLesson() {
     const isNowDone = completedLessons.has(currentLessonId);
     if (isNowDone) {
       await recordStudyActivityForStreak("lesson", 1);
+      updateCuPhiSpeechBubble("correct", { forceShow: true });
     }
     showFriendlyBanner(
       isNowDone
@@ -2160,9 +2307,13 @@ async function handleCheckAnswer(questionId) {
   // Tính năng 3: Tự động ghi nhận lỗi sai hoặc gỡ bỏ khi trả lời đúng 100%
   if (!isAnswerCorrect) {
     await recordMistakeQuestionIds([questionId]);
-  } else if (mistakeQuestionIds.has(questionId)) {
-    await removeMistakeQuestionId(questionId);
-    showFriendlyBanner("✓ Đã nắm vững câu hỏi này và gỡ khỏi danh sách ôn lại!", "success");
+    updateCuPhiSpeechBubble("wrong", { forceShow: true });
+  } else {
+    updateCuPhiSpeechBubble("correct", { forceShow: true });
+    if (mistakeQuestionIds.has(questionId)) {
+      await removeMistakeQuestionId(questionId);
+      showFriendlyBanner("✓ Đã nắm vững câu hỏi này và gỡ khỏi danh sách ôn lại!", "success");
+    }
   }
 
   if (!activeStudentUser) return;
@@ -2614,7 +2765,7 @@ async function evaluateEssayWithGeminiAI() {
   let finalScore10 = 0;
   let feedbackHtml = "";
 
-  // 1. Ưu tiên gọi Serverless Proxy (/api/ai) chấm chuẩn Server-side Grounding bằng Gemini 2.5 Flash
+  // 1. Ưu tiên gọi Serverless Proxy (/api/ai) chấm chuẩn Server-side Grounding bằng Gemini 3.5 Flash-Lite
   try {
     const aiResp = await callServerlessAiEndpoint({
       mode: "grade_essay",
@@ -3211,7 +3362,7 @@ function getCuPhiMascotSvg(size, animated) {
 
 function hydrateCuPhiStaticAvatars() {
   const slots = [
-    { id: "ai-tutor-fab-avatar", size: 30, animated: false },
+    { id: "ai-tutor-fab-avatar", size: 64, animated: true },
     { id: "ai-tutor-header-avatar", size: 32, animated: false },
     { id: "cuphi-overview-avatar", size: 50, animated: true },
     { id: "cuphi-materials-avatar", size: 34, animated: false }
@@ -3222,6 +3373,176 @@ function hydrateCuPhiStaticAvatars() {
       el.innerHTML = getCuPhiMascotSvg(s.size, s.animated);
     }
   });
+}
+
+const cuPhiSpeechState = {
+  context: "welcome",
+  quoteIndex: 0,
+  dismissed: false,
+  lastMeta: {}
+};
+
+function getStudentShortFirstName() {
+  const rawName = activeStudentUser && activeStudentUser.displayName
+    ? String(activeStudentUser.displayName).trim()
+    : "";
+  if (!rawName) return "bạn";
+  const parts = rawName.split(/\s+/).filter(Boolean);
+  return parts.length > 0 ? parts[parts.length - 1] : "bạn";
+}
+
+function getCuPhiSpeechQuotesForContext(contextType, meta) {
+  const name = getStudentShortFirstName();
+  const lessonObj = (currentLessonId && LESSONS_DATA[currentLessonId]) ? LESSONS_DATA[currentLessonId] : null;
+  const lessonBadge = lessonObj ? (lessonObj.badge || lessonObj.title || "chuyên đề này") : "chuyên đề này";
+
+  if (contextType === "materials") {
+    return [
+      "Chuyên đề này có quy luật hay ra thi lắm đó, chỗ nào khó hiểu cứ bấm vào Cú Phi nha!",
+      "Đang học " + lessonBadge + " rồi! Muốn Cú Phi tóm tắt ngắn gọn hay lấy ví dụ Việt Nam dễ nhớ không?",
+      "Đọc xong ý chính nhớ bấm 'Hoàn thành' và thử giải 1 câu vận dụng cùng Cú Phi nhé!"
+    ];
+  }
+  if (contextType === "correct") {
+    return [
+      "Đỉnh quá! Bạn vừa ghi điểm chuẩn xác, giữ vững phong độ này nhé! 🔥",
+      "Chuẩn không cần chỉnh! Tư duy biện chứng của " + name + " đang lên tay rõ rệt luôn đó! ✨",
+      "Quá xuất sắc! Tiếp đà này chinh phục trọn bộ 3 chương nào! 🏆"
+    ];
+  }
+  if (contextType === "wrong") {
+    return [
+      "Sai một chút không sao cả, Cú Phi ở đây để cùng bạn bóc tách bẫy này!",
+      "Đừng nản nha " + name + "! Mỗi câu sai hôm nay là một cái bẫy bạn sẽ tránh được trong phòng thi!",
+      "Cú Phi đã ghi chú lại câu này rồi, bấm vào mình nếu muốn giảng lại thật dễ hiểu nhé 🦉"
+    ];
+  }
+  if (contextType === "exam_done") {
+    const score = meta && Number.isFinite(Number(meta.score10)) ? Number(meta.score10) : 0;
+    if (score >= 8) {
+      return [
+        "Quá đỉnh " + name + " ơi (" + score.toFixed(1) + "/10)! Xem ngay nhận xét chi tiết của Cú Phi bên dưới nhé! 🎉",
+        "Phong độ rất ấn tượng! Bấm Cú Phi nếu muốn đào sâu thêm câu tự luận vận dụng nha!"
+      ];
+    }
+    return [
+      "Hoàn thành bài thi thử rồi! Cú Phi đã viết xong nhận xét lỗ hổng kiến thức cho " + name + " rồi đó 🦉",
+      "Mỗi đề thi thử là một bước tiến! Cùng Cú Phi xem phần cần ôn ngay trước kỳ thi nhé!"
+    ];
+  }
+  return [
+    "Chào " + name + "! Hôm nay Cú Phi đồng hành cùng bạn chinh phục mục tiêu 10 câu hỏi nhé! 💪",
+    "Chào " + name + "! Mỗi ngày ôn đều 10–15 phút cùng Cú Phi là nắm chắc điểm A Triết học!",
+    "Thấy căng thẳng hay bí khái niệm nào thì cứ bấm vào Cú Phi để trò chuyện & giải đáp nha 🦉"
+  ];
+}
+
+function syncCuPhiSpeechBubbleVisibility() {
+  const bubbleEl = document.getElementById("cuphi-speech-bubble");
+  if (!bubbleEl) return;
+  const shouldHide = Boolean(aiTutorState.isOpen || cuPhiSpeechState.dismissed);
+  bubbleEl.classList.toggle("is-hidden", shouldHide);
+}
+
+function updateCuPhiSpeechBubble(contextType, options) {
+  const opts = options || {};
+  const nextContext = contextType || cuPhiSpeechState.context || "welcome";
+  if (nextContext !== cuPhiSpeechState.context || !opts.cycleNext) {
+    cuPhiSpeechState.context = nextContext;
+    cuPhiSpeechState.quoteIndex = 0;
+    cuPhiSpeechState.lastMeta = opts.score10 !== undefined ? { score10: opts.score10 } : {};
+  } else {
+    cuPhiSpeechState.quoteIndex += 1;
+  }
+
+  const quotes = getCuPhiSpeechQuotesForContext(cuPhiSpeechState.context, cuPhiSpeechState.lastMeta);
+  const chosenQuote = quotes[cuPhiSpeechState.quoteIndex % quotes.length] || quotes[0];
+  const textEl = document.getElementById("cuphi-speech-text");
+  if (textEl) {
+    textEl.textContent = chosenQuote;
+  }
+
+  if (opts.forceShow && !aiTutorState.isOpen) {
+    cuPhiSpeechState.dismissed = false;
+  }
+  syncCuPhiSpeechBubbleVisibility();
+}
+
+function updateResultHeroRankBadge(containerId, rankTitle) {
+  const hostEl = document.getElementById(containerId || "");
+  if (!hostEl || !rankTitle) return;
+  const badgeEl = hostEl.querySelector(".result-mascot-badge");
+  if (badgeEl) {
+    badgeEl.textContent = rankTitle;
+  }
+}
+
+function buildCuPhiAssessmentReportHtml(report, options) {
+  const opts = options || {};
+  if (!report) return "";
+
+  const weakestChapNum = Math.min(3, Math.max(1, Number(opts.weakestChapNum) || 1));
+  const ctaAttrName = opts.ctaAttrName || "data-cuphi-open-priority-chapter";
+  const headerTitle = opts.headerTitle || "🦉 Nhận xét tổng quan từ Cú Phi";
+  const roadmapTitle = opts.roadmapTitle || "🧭 Lộ trình 3 bước Cú Phi đề xuất cho bạn";
+  const ctaPrefix = opts.ctaPrefix || ("Ưu tiên ôn tập ngay tại Chương " + weakestChapNum + " để bứt phá điểm số nhanh nhất:");
+  const ctaButtonText = opts.ctaButtonText || ("🚀 Mở ngay Chương " + weakestChapNum + " để ôn trước tiên →");
+
+  const sourceBadge = report.isFallback
+    ? '<span class="academic-badge">📊 Cú Phi phân tích theo Giáo trình</span>'
+    : '<span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">✨ Nhận xét chuyên sâu từ Cú Phi AI</span>';
+
+  const toListItems = function (arr) {
+    return (Array.isArray(arr) ? arr : []).map(function (item) {
+      return "<li>" + escapeHtml(item) + "</li>";
+    }).join("");
+  };
+
+  const roadmapStepsHtml = (Array.isArray(report.actionableRoadmap) ? report.actionableRoadmap : []).map(function (step, idx) {
+    return (
+      '<div class="diag-ai-roadmap-step">' +
+        '<span class="diag-ai-roadmap-num">' + (idx + 1) + '</span>' +
+        '<span>' + escapeHtml(step) + '</span>' +
+      '</div>'
+    );
+  }).join("");
+
+  const ctaHtml = opts.showPriorityCta === false
+    ? ""
+    : (
+      '<div class="diag-ai-roadmap-cta-row">' +
+        '<span class="diag-ai-roadmap-cta-note">' + escapeHtml(ctaPrefix) + '</span>' +
+        '<button type="button" class="btn btn-primary btn-sm" ' + ctaAttrName + '="' + weakestChapNum + '">' +
+          escapeHtml(ctaButtonText) +
+        '</button>' +
+      '</div>'
+    );
+
+  return (
+    '<div class="diag-ai-report-header">' +
+      '<div class="diag-ai-report-title-wrap">' +
+        '<div class="diag-ai-report-avatar" aria-hidden="true">' + getCuPhiMascotSvg(38, false) + '</div>' +
+        '<h3 class="diag-ai-report-title">' + escapeHtml(headerTitle) + '</h3>' +
+      '</div>' +
+      sourceBadge +
+    '</div>' +
+    '<div class="diag-ai-overall-box">' + formatAiSafeRichHtml(report.overallEvaluation) + '</div>' +
+    '<div class="diag-ai-two-col-grid">' +
+      '<div class="diag-ai-card is-strengths">' +
+        '<div class="diag-ai-card-title">✅ Điểm mạnh đã nắm vững (từ các câu làm đúng)</div>' +
+        '<ul class="diag-ai-card-list">' + toListItems(report.masteredStrengths) + '</ul>' +
+      '</div>' +
+      '<div class="diag-ai-card is-gaps">' +
+        '<div class="diag-ai-card-title">⚠️ Lỗ hổng kiến thức cần lấp đầy (từ các câu sai/bỏ qua)</div>' +
+        '<ul class="diag-ai-card-list">' + toListItems(report.errorGapsAnalysis) + '</ul>' +
+      '</div>' +
+    '</div>' +
+    '<div class="diag-ai-roadmap-band">' +
+      '<div class="diag-ai-card-title">' + escapeHtml(roadmapTitle) + '</div>' +
+      '<div class="diag-ai-roadmap-list">' + roadmapStepsHtml + '</div>' +
+      ctaHtml +
+    '</div>'
+  );
 }
 
 function renderCuPhiCompanionWidgets() {
@@ -3709,34 +4030,100 @@ function writeLocalMockExamHistory(uid, records) {
   } catch (e) {}
 }
 
+let cachedMockExamHistoryRecords = [];
+const mockExamAiState = {
+  isLoading: false,
+  report: null,
+  summary: null,
+  activeRecordId: ""
+};
+
+function findWeakestChapterNumberFromScores(chapterScores, chapterTotals) {
+  const scores = chapterScores || {};
+  const totals = chapterTotals || {};
+  const ratios = [1, 2, 3].map(function (num) {
+    const cid = getChapterIdByNum(num);
+    const total = Math.max(1, Number(totals[cid]) || 1);
+    const correct = Math.max(0, Number(scores[cid]) || 0);
+    return { num: num, ratio: correct / total };
+  }).sort(function (a, b) { return a.ratio - b.ratio; });
+  return ratios[0].num;
+}
+
 function renderMockExamHistoryListUI(records) {
   const listEl = document.getElementById("mock-exam-history-list");
   if (!listEl) return;
 
-  if (!Array.isArray(records) || records.length === 0) {
+  cachedMockExamHistoryRecords = Array.isArray(records) ? records.slice(0, 10) : [];
+
+  if (cachedMockExamHistoryRecords.length === 0) {
     listEl.textContent = "Chưa có bài thi thử nào được lưu.";
     return;
   }
 
-  listEl.innerHTML = records.slice(0, 5).map(function (d) {
+  listEl.innerHTML = cachedMockExamHistoryRecords.slice(0, 5).map(function (d, idx) {
     const totalQ = Math.max(1, Number(d.totalQuestions) || 1);
     const correctQ = Math.max(0, Number(d.correctCount) || 0);
     const scoreVal = Number(d.score10 || 0).toFixed(1);
     const dt = d.createdAtClientISO ? new Date(d.createdAtClientISO).toLocaleString("vi-VN") : "";
+    const recId = d.examId || d.createdAtClientISO || String(idx);
+    const hasAi = Boolean(d.aiFeedback && d.aiFeedback.overallEvaluation);
+
     return (
       '<div class="mock-history-item">' +
         '<div><strong>Đề ' + totalQ + ' câu</strong>' + (dt ? (" • " + escapeHtml(dt)) : "") + '</div>' +
-        '<div><strong style="color:var(--color-accent);">' + scoreVal + ' / 10</strong> (' +
-          correctQ + "/" + totalQ + " đúng" +
-          (d.durationText ? (" • " + escapeHtml(d.durationText)) : "") +
-        ')</div>' +
+        '<div class="mock-history-item-actions">' +
+          '<div><strong style="color:var(--color-accent);">' + scoreVal + ' / 10</strong> (' +
+            correctQ + "/" + totalQ + " đúng" +
+            (d.durationText ? (" • " + escapeHtml(d.durationText)) : "") +
+          ')</div>' +
+          (hasAi
+            ? '<button type="button" class="btn btn-secondary btn-sm mock-history-view-ai-btn" data-mock-history-id="' + escapeHtml(recId) + '">🦉 Xem nhận xét Cú Phi</button>'
+            : '<span class="mock-history-no-ai-tag">Chưa có nhận xét AI</span>') +
+        '</div>' +
       '</div>'
     );
   }).join("");
 }
 
+function openMockHistoryFeedbackViewer(historyId) {
+  const viewerEl = document.getElementById("mock-history-feedback-viewer");
+  const headingEl = document.getElementById("mock-history-feedback-heading");
+  const bodyEl = document.getElementById("mock-history-feedback-body");
+  if (!viewerEl || !bodyEl) return;
+
+  const targetRec = cachedMockExamHistoryRecords.find(function (rec, idx) {
+    const rid = rec.examId || rec.createdAtClientISO || String(idx);
+    return rid === historyId;
+  });
+  if (!targetRec || !targetRec.aiFeedback) return;
+
+  const totalQ = Math.max(1, Number(targetRec.totalQuestions) || 30);
+  const scoreText = Number(targetRec.score10 || 0).toFixed(1);
+  const dt = targetRec.createdAtClientISO ? new Date(targetRec.createdAtClientISO).toLocaleString("vi-VN") : "";
+  if (headingEl) {
+    headingEl.textContent = "🦉 Nhận xét Cú Phi • Đề " + totalQ + " câu (" + scoreText + "/10)" + (dt ? (" • " + dt) : "");
+  }
+
+  const weakestChapNum = targetRec.aiFeedback.weakestChapter
+    ? Math.min(3, Math.max(1, Number(targetRec.aiFeedback.weakestChapter) || 1))
+    : findWeakestChapterNumberFromScores(targetRec.chapterScores, targetRec.chapterTotals);
+
+  bodyEl.innerHTML = buildCuPhiAssessmentReportHtml(targetRec.aiFeedback, {
+    weakestChapNum: weakestChapNum,
+    ctaAttrName: "data-mock-open-priority-chapter",
+    headerTitle: "🦉 Đánh giá lại Bài Thi Thử từ Cú Phi",
+    roadmapTitle: "🧭 3 việc Cú Phi khuyên bạn ôn ngay trước kỳ thi",
+    ctaPrefix: "Ưu tiên củng cố Chương " + weakestChapNum + " trước khi bước vào phòng thi:",
+    ctaButtonText: "📖 Mở Chương " + weakestChapNum + " để ôn ngay →"
+  });
+
+  viewerEl.style.display = "block";
+  viewerEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
 async function saveMockExamHistoryToFirestore(examRecord) {
-  if (!activeStudentUser) return;
+  if (!activeStudentUser) return null;
   const uid = activeStudentUser.uid;
   const nowIso = new Date().toISOString();
   const examId = "exam_" + Date.now();
@@ -3751,7 +4138,7 @@ async function saveMockExamHistoryToFirestore(examRecord) {
   writeLocalMockExamHistory(uid, updatedLocal);
   renderMockExamHistoryListUI(updatedLocal);
 
-  if (!db) return;
+  if (!db) return localEntry;
   try {
     const examDocRef = doc(db, "users", uid, "mock_exams", examId);
     await setDoc(
@@ -3762,6 +4149,58 @@ async function saveMockExamHistoryToFirestore(examRecord) {
     );
   } catch (err) {
     console.error("[Mock Exam] Không thể lưu lịch sử thi thử lên Firestore (đã lưu dự phòng localStorage):", err);
+  }
+  return localEntry;
+}
+
+async function persistMockExamAiFeedbackToHistory(savedEntry, report, weakestChapNum) {
+  if (!activeStudentUser || !savedEntry || !savedEntry.examId || !report) return;
+  const uid = activeStudentUser.uid;
+
+  const cleanList = function (arr, maxItems) {
+    return (Array.isArray(arr) ? arr : [])
+      .map(function (s) { return String(s || "").trim().slice(0, 400); })
+      .filter(Boolean)
+      .slice(0, maxItems);
+  };
+
+  const sanitizedFeedback = {
+    rankTitle: String(report.rankTitle || "").trim().slice(0, 140),
+    overallEvaluation: String(report.overallEvaluation || "").trim().slice(0, 1400),
+    masteredStrengths: cleanList(report.masteredStrengths, 4),
+    errorGapsAnalysis: cleanList(report.errorGapsAnalysis, 5),
+    actionableRoadmap: cleanList(report.actionableRoadmap, 3),
+    isFallback: Boolean(report.isFallback),
+    weakestChapter: Math.min(3, Math.max(1, Number(weakestChapNum) || 1))
+  };
+
+  const existingLocal = readLocalMockExamHistory(uid);
+  const updatedLocal = existingLocal.map(function (item) {
+    if (item && item.examId === savedEntry.examId) {
+      return Object.assign({}, item, { aiFeedback: sanitizedFeedback });
+    }
+    return item;
+  });
+  writeLocalMockExamHistory(uid, updatedLocal);
+  renderMockExamHistoryListUI(updatedLocal);
+
+  if (!db) return;
+  try {
+    const examDocRef = doc(db, "users", uid, "mock_exams", savedEntry.examId);
+    await setDoc(
+      examDocRef,
+      {
+        uid: uid,
+        score10: savedEntry.score10,
+        correctCount: savedEntry.correctCount,
+        totalQuestions: savedEntry.totalQuestions,
+        aiFeedback: sanitizedFeedback,
+        aiUpdatedAt: serverTimestamp()
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    console.warn("[Mock Exam AI] Không thể đồng bộ nhận xét lên Firestore (đã lưu localStorage):", err);
   }
 }
 
@@ -3924,6 +4363,203 @@ function renderMockExamReviewList() {
   }).join("");
 }
 
+function renderMockExamChapterBars(summary) {
+  const barsEl = document.getElementById("mock-exam-chapters-bars");
+  if (!barsEl || !summary) return;
+  const scores = summary.chapterScores || {};
+  const totals = summary.chapterTotals || {};
+
+  const chapCards = [
+    { label: "Chương 1 • Nhập môn", correct: scores.chuong_1 || 0, total: totals.chuong_1 || 0 },
+    { label: "Chương 2 • Duy vật biện chứng", correct: scores.chuong_2 || 0, total: totals.chuong_2 || 0 },
+    { label: "Chương 3 • Duy vật lịch sử", correct: scores.chuong_3 || 0, total: totals.chuong_3 || 0 }
+  ];
+
+  barsEl.innerHTML = chapCards.map(function (c) {
+    const pct = c.total > 0 ? Math.round((c.correct / c.total) * 100) : 0;
+    const fillCls = "diag-chap-bar-fill" + (pct >= 67 ? "" : (pct >= 45 ? " is-mid" : " is-low"));
+    return (
+      '<div class="diag-chap-bar-card">' +
+        '<div class="diag-chap-bar-head">' +
+          '<span>' + c.label + '</span>' +
+          '<span>' + c.correct + '/' + c.total + ' (' + pct + '%)</span>' +
+        '</div>' +
+        '<div class="diag-chap-bar-track"><div class="' + fillCls + '" style="width:' + pct + '%;"></div></div>' +
+      '</div>'
+    );
+  }).join("");
+}
+
+function buildFallbackMockExamReport(summary) {
+  const scores = summary.chapterScores || {};
+  const totals = summary.chapterTotals || {};
+  const c1 = scores.chuong_1 || 0;
+  const t1 = Math.max(1, totals.chuong_1 || 1);
+  const c2 = scores.chuong_2 || 0;
+  const t2 = Math.max(1, totals.chuong_2 || 1);
+  const c3 = scores.chuong_3 || 0;
+  const t3 = Math.max(1, totals.chuong_3 || 1);
+  const score10 = Number(summary.score10) || 0;
+
+  let rankTitle = "📘 Đang tích lũy nền tảng thi cuối kỳ";
+  if (score10 >= 8.0) {
+    rankTitle = "🎓 Sẵn sàng chinh phục điểm A PHI1001";
+  } else if (score10 >= 6.5) {
+    rankTitle = "🧭 Nền tảng khá vững • Cần chốt vài điểm bẫy";
+  } else if (score10 < 5.0) {
+    rankTitle = "🌱 Cần tổng ôn trọng tâm cùng Cú Phi";
+  }
+
+  const overallEvaluation =
+    "Cú Phi ghi nhận bạn đạt **" + score10.toFixed(1) + "/10 điểm** (" + summary.correctCount + "/" + summary.totalCount +
+    " câu đúng trong " + summary.durationText + "). Tỷ lệ từng chương: Chương 1 đạt " + c1 + "/" + t1 +
+    ", Chương 2 đạt " + c2 + "/" + t2 + " và Chương 3 đạt " + c3 + "/" + t3 + ". " +
+    (score10 >= 8.0
+      ? "Phong độ của bạn rất tốt — hãy rà soát nhanh số ít câu sai và chuyển sang luyện tự luận để khóa chặt điểm A!"
+      : "Bạn hãy ưu tiên lấp ngay các chủ đề vừa sai bên dưới và mở lại Slide giáo trình để tăng điểm rõ rệt ở lần thi thử tiếp theo.");
+
+  const topicCorrectMap = {};
+  const topicWrongMap = {};
+  (summary.questions || []).forEach(function (q) {
+    const chosen = (summary.answers || {})[q.id] || "";
+    const chapNum = getChapterNumber(extractChapterIdAutomatically(q));
+    const topicLabel = "Chương " + chapNum + " (" + (q.topic || "Chủ đề trọng tâm") + ")";
+    if (chosen && chosen === q.correctAnswer) {
+      topicCorrectMap[topicLabel] = (topicCorrectMap[topicLabel] || 0) + 1;
+    } else {
+      topicWrongMap[topicLabel] = (topicWrongMap[topicLabel] || 0) + 1;
+    }
+  });
+
+  const masteredStrengths = Object.keys(topicCorrectMap)
+    .sort(function (a, b) { return topicCorrectMap[b] - topicCorrectMap[a]; })
+    .slice(0, 4)
+    .map(function (t) {
+      return "Trả lời chắc chắn " + t + " (" + topicCorrectMap[t] + " câu đúng).";
+    });
+  if (masteredStrengths.length === 0) {
+    masteredStrengths.push("Đã thử sức trọn vẹn cấu trúc đề thi tổng hợp " + summary.totalCount + " câu 3 chương.");
+  }
+
+  const errorGapsAnalysis = Object.keys(topicWrongMap)
+    .sort(function (a, b) { return topicWrongMap[b] - topicWrongMap[a]; })
+    .slice(0, 5)
+    .map(function (t) {
+      return "Cần rà lại khái niệm và bẫy đáp án ở " + t + " (" + topicWrongMap[t] + " câu sai/bỏ qua).";
+    });
+  if (errorGapsAnalysis.length === 0) {
+    errorGapsAnalysis.push("Không ghi nhận câu sai nào trong đề thi thử này — hãy thử thêm Tự luận 66 câu và Vấn đáp Socratic!");
+  }
+
+  const ranked = [
+    { num: 1, title: "Chương 1: Nhập môn & Vấn đề cơ bản", ratio: c1 / t1, c: c1, t: t1 },
+    { num: 2, title: "Chương 2: Chủ nghĩa duy vật biện chứng", ratio: c2 / t2, c: c2, t: t2 },
+    { num: 3, title: "Chương 3: Chủ nghĩa duy vật lịch sử", ratio: c3 / t3, c: c3, t: t3 }
+  ].sort(function (a, b) { return a.ratio - b.ratio; });
+
+  const actionableRoadmap = [
+    "Việc 1: Ôn kỹ lại " + ranked[0].title + " (đang đạt " + ranked[0].c + "/" + ranked[0].t + " câu) trong mục Không gian học liệu.",
+    "Việc 2: Bấm lọc '❌ Chỉ xem câu làm sai' ngay bên dưới và dùng nút '✨ AI bóc tách lỗi sai' cho các câu vừa mất điểm ở " + ranked[1].title + ".",
+    "Việc 3: Dành 10 phút lật Flashcards 3D & luyện 2–3 đề Tự luận 66 câu của " + ranked[2].title + " trước khi thi thử lại."
+  ];
+
+  return {
+    rankTitle: rankTitle,
+    overallEvaluation: overallEvaluation,
+    masteredStrengths: masteredStrengths,
+    errorGapsAnalysis: errorGapsAnalysis,
+    actionableRoadmap: actionableRoadmap,
+    isFallback: true
+  };
+}
+
+function renderMockExamAiReportBox() {
+  const boxEl = document.getElementById("mock-exam-ai-report-container");
+  if (!boxEl) return;
+
+  if (mockExamAiState.isLoading) {
+    boxEl.innerHTML =
+      '<div class="diag-ai-loading-box">' +
+        '<span class="diag-ai-report-avatar" aria-hidden="true">' + getCuPhiMascotSvg(36, false) + '</span>' +
+        '<span>🦉 Cú Phi đang chấm phân tích chi tiết các câu đúng &amp; câu sai trong bài thi thử 45 phút cho bạn...</span>' +
+      '</div>';
+    return;
+  }
+
+  const report = mockExamAiState.report;
+  if (!report) {
+    boxEl.innerHTML = "";
+    return;
+  }
+
+  const weakestChapNum = mockExamAiState.summary
+    ? findWeakestChapterNumberFromScores(mockExamAiState.summary.chapterScores, mockExamAiState.summary.chapterTotals)
+    : 1;
+
+  boxEl.innerHTML = buildCuPhiAssessmentReportHtml(report, {
+    weakestChapNum: weakestChapNum,
+    ctaAttrName: "data-mock-open-priority-chapter",
+    headerTitle: "🦉 Nhận xét & Đánh giá Bài Thi Thử từ Cú Phi",
+    roadmapTitle: "🧭 3 việc Cú Phi khuyên bạn ôn ngay trước kỳ thi",
+    ctaPrefix: "Ưu tiên củng cố Chương " + weakestChapNum + " để kéo điểm nhanh nhất trước ngày thi:",
+    ctaButtonText: "📖 Mở ngay Chương " + weakestChapNum + " để ôn trước tiên →"
+  });
+}
+
+async function fetchMockExamAiFeedback(summary, savedEntry) {
+  mockExamAiState.isLoading = true;
+  mockExamAiState.summary = summary;
+  mockExamAiState.report = null;
+  renderMockExamAiReportBox();
+
+  try {
+    const res = await callServerlessAiEndpoint({
+      mode: "diagnostic_report",
+      examType: "mock_exam",
+      totalQuestions: summary.totalCount,
+      totalCorrect: summary.correctCount,
+      score10: summary.score10,
+      durationText: summary.durationText,
+      studentMajor: activeStudentMajor,
+      chapterScores: summary.chapterScores,
+      chapterTotals: summary.chapterTotals,
+      correctQuestionIds: summary.correctQuestionIds,
+      wrongItems: summary.wrongItems
+    });
+
+    if (res && res.report && res.report.rankTitle) {
+      mockExamAiState.report = Object.assign({ isFallback: false }, res.report);
+    } else {
+      mockExamAiState.report = buildFallbackMockExamReport(summary);
+    }
+  } catch (err) {
+    console.warn("[Mock Exam AI Feedback] Chuyển sang nhận xét dự phòng:", err && err.message ? err.message : err);
+    mockExamAiState.report = buildFallbackMockExamReport(summary);
+  } finally {
+    mockExamAiState.isLoading = false;
+    renderMockExamAiReportBox();
+    if (mockExamAiState.report && mockExamAiState.report.rankTitle) {
+      updateResultHeroRankBadge("mock-exam-hero-card-container", mockExamAiState.report.rankTitle);
+    }
+    const weakestChapNum = findWeakestChapterNumberFromScores(summary.chapterScores, summary.chapterTotals);
+    await persistMockExamAiFeedbackToHistory(savedEntry, mockExamAiState.report, weakestChapNum);
+  }
+}
+
+function openPriorityChapterFromMockExam(chapNum) {
+  const safeChapNum = Math.min(3, Math.max(1, Number(chapNum) || 1));
+  const targetChapId = getChapterIdByNum(safeChapNum);
+  const targetLesson = getLessonKeys().find(function (k) {
+    return resolveLessonChapterId(k, LESSONS_DATA[k]) === targetChapId;
+  }) || getFirstUnlockedIncompleteLesson(targetChapId);
+
+  if (targetLesson) {
+    attemptOpenLesson(targetLesson, { switchView: true });
+  } else {
+    switchDashboardView("view-materials");
+  }
+}
+
 async function submitAndGradeMockExam(isAutoTimeout) {
   if (!mockExamIsRunning) return;
 
@@ -3955,11 +4591,29 @@ async function submitAndGradeMockExam(isAutoTimeout) {
   let correctCount = 0;
   let wrongCount = 0;
   let skippedCount = 0;
+  const chapterScores = { chuong_1: 0, chuong_2: 0, chuong_3: 0 };
+  const chapterTotals = { chuong_1: 0, chuong_2: 0, chuong_3: 0 };
+  const correctQuestionIds = [];
   const wrongQuestionIds = [];
+  const wrongItems = [];
+
   mockExamQuestions.forEach(function (q) {
-    const chosen = mockExamAnswers[q.id];
+    const chapId = extractChapterIdAutomatically(q);
+    if (Object.prototype.hasOwnProperty.call(chapterTotals, chapId)) {
+      chapterTotals[chapId] += 1;
+    } else {
+      chapterTotals.chuong_1 += 1;
+    }
+
+    const chosen = mockExamAnswers[q.id] || "";
     if (chosen && chosen === q.correctAnswer) {
       correctCount += 1;
+      if (Object.prototype.hasOwnProperty.call(chapterScores, chapId)) {
+        chapterScores[chapId] += 1;
+      } else {
+        chapterScores.chuong_1 += 1;
+      }
+      if (q && q.id) correctQuestionIds.push(q.id);
     } else {
       if (chosen) {
         wrongCount += 1;
@@ -3968,6 +4622,7 @@ async function submitAndGradeMockExam(isAutoTimeout) {
       }
       if (q && q.id) {
         wrongQuestionIds.push(q.id);
+        wrongItems.push({ id: q.id, chosenAnswer: chosen });
       }
     }
   });
@@ -3984,12 +4639,29 @@ async function submitAndGradeMockExam(isAutoTimeout) {
   if (runningView) runningView.style.display = "none";
   if (resultView) resultView.style.display = "block";
 
-  mockLastGradedSummary = {
+  const mockSummary = {
     questions: mockExamQuestions.slice(),
-    answers: Object.assign({}, mockExamAnswers)
+    answers: Object.assign({}, mockExamAnswers),
+    totalCount: totalCount,
+    correctCount: correctCount,
+    wrongCount: wrongCount,
+    skippedCount: skippedCount,
+    score10: score10,
+    elapsedSec: elapsedSec,
+    durationText: durationText,
+    chapterScores: chapterScores,
+    chapterTotals: chapterTotals,
+    correctQuestionIds: correctQuestionIds,
+    wrongItems: wrongItems
+  };
+
+  mockLastGradedSummary = {
+    questions: mockSummary.questions,
+    answers: mockSummary.answers
   };
   mockReviewFilter = "all";
   renderMockExamReviewList();
+  renderMockExamChapterBars(mockSummary);
 
   renderTestResultHeroCard({
     containerId: "mock-exam-hero-card-container",
@@ -4001,21 +4673,17 @@ async function submitAndGradeMockExam(isAutoTimeout) {
     elapsedSec: elapsedSec,
     subtitleBadge: "Thi thử tổng hợp • " + totalCount + " câu" + (isAutoTimeout ? " (Hết giờ)" : ""),
     onAiAnalyzeClick: function () {
-      if (wrongCount + skippedCount === 0) {
-        const filterBar = document.getElementById("mock-review-filter-bar");
-        if (filterBar) filterBar.scrollIntoView({ behavior: "smooth", block: "start" });
-        showFriendlyBanner("🎉 Tuyệt vời! Bạn trả lời đúng 100% câu hỏi, không có lỗi sai cần AI phân tích.", "success", 4000);
+      const aiReportEl = document.getElementById("mock-exam-ai-report-container");
+      if (aiReportEl && aiReportEl.innerHTML.trim()) {
+        aiReportEl.scrollIntoView({ behavior: "smooth", block: "start" });
+        aiReportEl.classList.add("is-scroll-focus");
+        setTimeout(function () {
+          aiReportEl.classList.remove("is-scroll-focus");
+        }, 1600);
         return;
       }
-      mockReviewFilter = "wrong";
-      renderMockExamReviewList();
       const reviewContainer = document.getElementById("mock-exam-review-container");
-      const firstAiBtn = reviewContainer ? reviewContainer.querySelector(".btn-ai-explain-mistake") : null;
-      if (firstAiBtn) {
-        const targetCard = firstAiBtn.closest(".quiz-question-card");
-        if (targetCard) targetCard.scrollIntoView({ behavior: "smooth", block: "center" });
-        firstAiBtn.click();
-      } else if (reviewContainer) {
+      if (reviewContainer) {
         reviewContainer.scrollIntoView({ behavior: "smooth", block: "start" });
       }
     },
@@ -4029,36 +4697,50 @@ async function submitAndGradeMockExam(isAutoTimeout) {
     }
   });
 
-  await saveMockExamHistoryToFirestore({
+  const savedEntry = await saveMockExamHistoryToFirestore({
     score10: score10,
     correctCount: correctCount,
     totalQuestions: totalCount,
     elapsedSeconds: elapsedSec,
-    durationText: durationText
+    durationText: durationText,
+    chapterScores: chapterScores,
+    chapterTotals: chapterTotals
   });
 
   await recordStudyActivityForStreak("quiz", totalCount);
+  updateCuPhiSpeechBubble("exam_done", { forceShow: true, score10: score10 });
   showFriendlyBanner(
-    "✓ Đã chấm điểm bài thi thử (" + score10.toFixed(1) + "/10) và lưu lịch sử lên đám mây!",
+    "✓ Đã chấm điểm bài thi thử (" + score10.toFixed(1) + "/10)! Cú Phi đang hoàn tất nhận xét chi tiết cho bạn.",
     "success"
   );
 
   const mainCanvas = document.getElementById("edtech-main-canvas");
   if (mainCanvas) mainCanvas.scrollTop = 0;
+
+  fetchMockExamAiFeedback(mockSummary, savedEntry);
 }
 
 function resetToMockExamSetup() {
   stopMockExamTimer();
   mockExamIsRunning = false;
+  mockExamAiState.isLoading = false;
+  mockExamAiState.report = null;
+  mockExamAiState.summary = null;
   setMockBottomDrawerOpen(false);
   clearActiveMockExamSession();
   const setupView = document.getElementById("mock-exam-setup-view");
   const runningView = document.getElementById("mock-exam-running-view");
   const resultView = document.getElementById("mock-exam-result-view");
+  const barsEl = document.getElementById("mock-exam-chapters-bars");
+  const aiBoxEl = document.getElementById("mock-exam-ai-report-container");
+  const histViewer = document.getElementById("mock-history-feedback-viewer");
 
   if (runningView) runningView.style.display = "none";
   if (resultView) resultView.style.display = "none";
   if (setupView) setupView.style.display = "block";
+  if (barsEl) barsEl.innerHTML = "";
+  if (aiBoxEl) aiBoxEl.innerHTML = "";
+  if (histViewer) histViewer.style.display = "none";
   loadMockExamHistoryFromFirestore();
 }
 
@@ -5486,12 +6168,16 @@ function setAiTutorPanelOpen(isOpen) {
   if (fabEl) {
     fabEl.setAttribute("aria-expanded", aiTutorState.isOpen ? "true" : "false");
   }
+  syncCuPhiSpeechBubbleVisibility();
+
   if (aiTutorState.isOpen) {
     updateAiTutorContextBadge();
     loadAiChatForLesson(getActiveTutorLessonId());
     if (inputEl) {
       setTimeout(function () { inputEl.focus(); }, 60);
     }
+  } else {
+    setApiKeysDrawerOpen(false);
   }
 }
 
@@ -5678,6 +6364,7 @@ async function sendAiTutorMessage(rawMessage) {
   if (inputEl) {
     inputEl.value = "";
     inputEl.style.height = "";
+    inputEl.style.overflowY = "hidden";
   }
 
   appendAiTutorBubble("user", trimmed, false);
@@ -7301,64 +7988,26 @@ function renderDiagnosticAiReportBox() {
     return;
   }
 
-  const sourceBadge = report.isFallback
-    ? '<span class="academic-badge">📊 Cú Phi phân tích theo Giáo trình</span>'
-    : '<span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">✨ Nhận xét chuyên sâu từ Cú Phi AI</span>';
-
-  const toListItems = function (arr) {
-    return (Array.isArray(arr) ? arr : []).map(function (item) {
-      return "<li>" + escapeHtml(item) + "</li>";
-    }).join("");
-  };
-
   let weakestChapNum = 1;
   if (placementModalState.result) {
-    const sorted = [
-      { num: 1, val: placementModalState.result.ch1Correct },
-      { num: 2, val: placementModalState.result.ch2Correct },
-      { num: 3, val: placementModalState.result.ch3Correct }
-    ].sort(function (a, b) { return a.val - b.val; });
-    weakestChapNum = sorted[0].num;
+    weakestChapNum = findWeakestChapterNumberFromScores(
+      {
+        chuong_1: placementModalState.result.ch1Correct,
+        chuong_2: placementModalState.result.ch2Correct,
+        chuong_3: placementModalState.result.ch3Correct
+      },
+      { chuong_1: 15, chuong_2: 15, chuong_3: 15 }
+    );
   }
 
-  const roadmapStepsHtml = (Array.isArray(report.actionableRoadmap) ? report.actionableRoadmap : []).map(function (step, idx) {
-    return (
-      '<div class="diag-ai-roadmap-step">' +
-        '<span class="diag-ai-roadmap-num">' + (idx + 1) + '</span>' +
-        '<span>' + escapeHtml(step) + '</span>' +
-      '</div>'
-    );
-  }).join("");
-
-  boxEl.innerHTML =
-    '<div class="diag-ai-report-header">' +
-      '<div class="diag-ai-report-title-wrap">' +
-        '<div class="diag-ai-report-avatar" aria-hidden="true">' + getCuPhiMascotSvg(38, false) + '</div>' +
-        '<h3 class="diag-ai-report-title">🦉 Nhận xét tổng quan từ Cú Phi</h3>' +
-      '</div>' +
-      sourceBadge +
-    '</div>' +
-    '<div class="diag-ai-overall-box">' + formatAiSafeRichHtml(report.overallEvaluation) + '</div>' +
-    '<div class="diag-ai-two-col-grid">' +
-      '<div class="diag-ai-card is-strengths">' +
-        '<div class="diag-ai-card-title">✅ Điểm mạnh đã nắm vững (từ các câu làm đúng)</div>' +
-        '<ul class="diag-ai-card-list">' + toListItems(report.masteredStrengths) + '</ul>' +
-      '</div>' +
-      '<div class="diag-ai-card is-gaps">' +
-        '<div class="diag-ai-card-title">⚠️ Lỗ hổng kiến thức cần lấp đầy (từ các câu sai/bỏ qua)</div>' +
-        '<ul class="diag-ai-card-list">' + toListItems(report.errorGapsAnalysis) + '</ul>' +
-      '</div>' +
-    '</div>' +
-    '<div class="diag-ai-roadmap-band">' +
-      '<div class="diag-ai-card-title">🧭 Lộ trình 3 bước Cú Phi đề xuất cho bạn</div>' +
-      '<div class="diag-ai-roadmap-list">' + roadmapStepsHtml + '</div>' +
-      '<div class="diag-ai-roadmap-cta-row">' +
-        '<span class="diag-ai-roadmap-cta-note">Ưu tiên ôn tập ngay tại Chương ' + weakestChapNum + ' để bứt phá điểm số nhanh nhất:</span>' +
-        '<button type="button" class="btn btn-primary btn-sm" data-cuphi-open-priority-chapter="' + weakestChapNum + '">' +
-          '🚀 Mở ngay Chương ' + weakestChapNum + ' để ôn trước tiên →' +
-        '</button>' +
-      '</div>' +
-    '</div>';
+  boxEl.innerHTML = buildCuPhiAssessmentReportHtml(report, {
+    weakestChapNum: weakestChapNum,
+    ctaAttrName: "data-cuphi-open-priority-chapter",
+    headerTitle: "🦉 Nhận xét tổng quan từ Cú Phi",
+    roadmapTitle: "🧭 Lộ trình 3 bước Cú Phi đề xuất cho bạn",
+    ctaPrefix: "Ưu tiên ôn tập ngay tại Chương " + weakestChapNum + " để bứt phá điểm số nhanh nhất:",
+    ctaButtonText: "🚀 Mở ngay Chương " + weakestChapNum + " để ôn trước tiên →"
+  });
 }
 
 async function openPriorityChapterFromDiagnostic(chapNum) {
@@ -7481,12 +8130,7 @@ function renderDiagnosticReviewList() {
 }
 
 function updateDiagnosticHeroRankBadge(rankTitle) {
-  const hostEl = document.getElementById("diag-result-hero-card-container");
-  if (!hostEl) return;
-  const badgeEl = hostEl.querySelector(".result-mascot-badge");
-  if (badgeEl && rankTitle) {
-    badgeEl.textContent = rankTitle;
-  }
+  updateResultHeroRankBadge("diag-result-hero-card-container", rankTitle);
 }
 
 function renderDiagnosticReportHero(summary, options) {
@@ -8658,6 +9302,35 @@ function bindUIEventListeners() {
     });
   }
 
+  const mockHistoryListEl = document.getElementById("mock-exam-history-list");
+  if (mockHistoryListEl) {
+    mockHistoryListEl.addEventListener("click", function (e) {
+      const viewBtn = e.target.closest("[data-mock-history-id]");
+      if (!viewBtn) return;
+      const hid = viewBtn.getAttribute("data-mock-history-id") || "";
+      if (hid) openMockHistoryFeedbackViewer(hid);
+    });
+  }
+
+  const mockHistoryCloseBtn = document.getElementById("mock-history-feedback-close-btn");
+  if (mockHistoryCloseBtn) {
+    mockHistoryCloseBtn.addEventListener("click", function () {
+      const viewerEl = document.getElementById("mock-history-feedback-viewer");
+      if (viewerEl) viewerEl.style.display = "none";
+    });
+  }
+
+  ["mock-exam-ai-report-container", "mock-history-feedback-body"].forEach(function (hostId) {
+    const hostEl = document.getElementById(hostId);
+    if (!hostEl) return;
+    hostEl.addEventListener("click", function (e) {
+      const ctaBtn = e.target.closest("[data-mock-open-priority-chapter]");
+      if (!ctaBtn) return;
+      const chapNum = parseInt(ctaBtn.getAttribute("data-mock-open-priority-chapter"), 10) || 1;
+      openPriorityChapterFromMockExam(chapNum);
+    });
+  });
+
   // 8E. Sự kiện Tính năng 4: Nút Tiếp tục đọc dở & Khung Ghi chú cá nhân
   const resumeBtn = document.getElementById("resume-reading-btn");
   if (resumeBtn) {
@@ -8906,19 +9579,62 @@ function bindUIEventListeners() {
     });
   }
 
-  // 11. Sự kiện Widget Trợ giảng AI theo chuyên đề & Nút "📌 Ghim vào Ghi chú"
+  // 11. Sự kiện Widget Cú Phi, Ngăn API Keys & Bong bóng thoại cổ vũ
   const aiFabBtn = document.getElementById("ai-tutor-fab-btn");
   const aiCloseBtn = document.getElementById("ai-tutor-close-btn");
   const aiClearBtn = document.getElementById("ai-tutor-clear-btn");
+  const aiKeysBtn = document.getElementById("ai-tutor-keys-btn");
+  const aiKeysDrawer = document.getElementById("ai-tutor-keys-drawer");
+  const aiKeysInput = document.getElementById("ai-tutor-keys-input");
+  const aiKeysSaveBtn = document.getElementById("ai-tutor-keys-save-btn");
+  const aiKeysClearBtn = document.getElementById("ai-tutor-keys-clear-btn");
   const aiChipsWrap = document.getElementById("ai-tutor-chips");
   const aiMessagesWrap = document.getElementById("ai-tutor-messages");
   const aiForm = document.getElementById("ai-tutor-form");
   const aiInput = document.getElementById("ai-tutor-input");
+  const speechOpenBtn = document.getElementById("cuphi-speech-open-btn");
+  const speechNextBtn = document.getElementById("cuphi-speech-next-btn");
+  const speechCloseBtn = document.getElementById("cuphi-speech-close-btn");
 
   if (aiFabBtn) {
     aiFabBtn.addEventListener("click", function () {
       setAiTutorPanelOpen(!aiTutorState.isOpen);
     });
+  }
+  if (speechOpenBtn) {
+    speechOpenBtn.addEventListener("click", function () {
+      setAiTutorPanelOpen(true);
+    });
+  }
+  if (speechNextBtn) {
+    speechNextBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      updateCuPhiSpeechBubble(cuPhiSpeechState.context, { cycleNext: true });
+    });
+  }
+  if (speechCloseBtn) {
+    speechCloseBtn.addEventListener("click", function (e) {
+      e.stopPropagation();
+      cuPhiSpeechState.dismissed = true;
+      syncCuPhiSpeechBubbleVisibility();
+    });
+  }
+  if (aiKeysBtn) {
+    aiKeysBtn.addEventListener("click", function () {
+      const currentlyOpen = Boolean(aiKeysDrawer && aiKeysDrawer.classList.contains("is-open"));
+      setApiKeysDrawerOpen(!currentlyOpen);
+    });
+  }
+  if (aiKeysInput) {
+    aiKeysInput.addEventListener("input", function () {
+      syncCustomApiKeysCounterUI(aiKeysInput.value);
+    });
+  }
+  if (aiKeysSaveBtn) {
+    aiKeysSaveBtn.addEventListener("click", saveCustomApiKeysFromInput);
+  }
+  if (aiKeysClearBtn) {
+    aiKeysClearBtn.addEventListener("click", clearCustomApiKeys);
   }
   if (aiCloseBtn) {
     aiCloseBtn.addEventListener("click", function () {
@@ -8963,6 +9679,12 @@ function bindUIEventListeners() {
     });
   }
   if (aiInput) {
+    aiInput.addEventListener("input", function () {
+      aiInput.style.height = "auto";
+      const nextHeight = Math.min(aiInput.scrollHeight, 112);
+      aiInput.style.height = nextHeight + "px";
+      aiInput.style.overflowY = aiInput.scrollHeight > 112 ? "auto" : "hidden";
+    });
     aiInput.addEventListener("keydown", function (e) {
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
@@ -9060,11 +9782,13 @@ function bindUIEventListeners() {
           showFriendlyBanner("⚠ Vui lòng chọn một phương án (A, B, C hoặc D) trước khi Kiểm tra!", "warning", 3000);
           return;
         }
+        const isDrillRight = chosen === qObj.correctAnswer;
         adaptiveQuizDrillState.checkedResults[qId] = {
           chosen: chosen,
-          isCorrect: chosen === qObj.correctAnswer
+          isCorrect: isDrillRight
         };
         renderAdaptiveQuizDrillSection();
+        updateCuPhiSpeechBubble(isDrillRight ? "correct" : "wrong", { forceShow: true });
         recordStudyActivityForStreak("quiz", 1);
       } else if (action === "retry-question") {
         delete adaptiveQuizDrillState.selectedAnswers[qId];
@@ -9370,6 +10094,8 @@ function bindUIEventListeners() {
    ============================================================================ */
 document.addEventListener("DOMContentLoaded", function () {
   hydrateCuPhiStaticAvatars();
+  hydrateCustomApiKeysDrawerUI();
+  updateCuPhiSpeechBubble("welcome");
   renderCuPhiCompanionWidgets();
   renderCurrentDateFormatted();
   renderMonthlyActivityHeatmap();
