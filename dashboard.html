@@ -308,6 +308,9 @@
                   </div>
                   <div class="pathway-header-meta">
                     <span class="roadmap-progress-summary-pill" id="roadmap-rail-status-pill">0 / 10 chuyên đề hoàn thành</span>
+                    <button type="button" class="btn-reset-placement" id="overview-reset-placement-btn" title="Chọn lại xuất phát điểm học tập hoặc làm bài kiểm tra chẩn đoán nhanh">
+                      🎯 Đặt lại xuất phát điểm
+                    </button>
                     <span class="academic-badge">Bấm vào mốc hoặc thẻ để mở học liệu</span>
                   </div>
                 </div>
@@ -326,6 +329,7 @@
                     <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-done"></i> Đã hoàn thành</span>
                     <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-current"></i> Đang học dở</span>
                     <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-pending"></i> Chưa học</span>
+                    <span class="roadmap-legend-item"><i class="roadmap-legend-dot is-locked"></i> Khóa mềm</span>
                   </div>
                 </div>
 
@@ -789,6 +793,16 @@
                     Hệ thống tự động trộn ngẫu nhiên câu hỏi từ cả 3 chương. Đáp án chỉ được chấm một lần duy nhất sau khi bấm nộp bài hoặc khi hết giờ.
                   </p>
 
+                  <div class="mock-exam-softlock-banner" id="mock-exam-softlock-banner" role="note" aria-live="polite">
+                    <div class="mock-exam-softlock-text">
+                      <strong>💡 Gợi ý lộ trình:</strong>
+                      <span id="mock-exam-softlock-desc">Đề thi thử tổng hợp bao quát cả 3 chương. Bạn nên mở khóa đủ 3 chương trước khi thi thử để đạt kết quả tốt nhất.</span>
+                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm mock-exam-quick-unlock-btn" id="mock-exam-quick-unlock-btn">
+                      🔓 Mở khóa nhanh cả 3 chương
+                    </button>
+                  </div>
+
                   <div class="mock-exam-config-grid" role="radiogroup" aria-label="Chọn cấu hình đề thi thử">
                     <button type="button" class="mock-config-option is-selected" data-exam-size="30" id="mock-opt-30">
                       <div style="font-size:0.75rem;font-weight:800;color:var(--color-primary-active);text-transform:uppercase;">Cấu hình tiêu chuẩn</div>
@@ -1010,6 +1024,12 @@
                   <span class="academic-badge">Đề cương Học phần Chuẩn Bộ GD&amp;ĐT</span>
                   <h2 style="font-size:1.25rem;font-weight:800;margin-top:0.25rem;">Cấu trúc Lộ trình 3 Chương Triết học Mác - Lênin</h2>
                 </div>
+                <div class="roadmap-banner-actions">
+                  <span class="placement-level-pill" id="roadmap-placement-level-pill">Xuất phát: Chương 1</span>
+                  <button type="button" class="btn-reset-placement" id="roadmap-reset-placement-btn" title="Chọn lại xuất phát điểm học tập hoặc làm bài kiểm tra chẩn đoán nhanh">
+                    🎯 Đặt lại xuất phát điểm
+                  </button>
+                </div>
               </div>
 
               <div class="chapters-overview-grid" id="chapters-roadmap-grid"></div>
@@ -1054,6 +1074,199 @@
 
         </div>
       </main>
+    </div>
+  </div>
+
+  <!-- MODAL CHỌN XUẤT PHÁT ĐIỂM ĐẦU VÀO KIỂU CHESS.COM -->
+  <div class="placement-modal-backdrop" id="placement-onboarding-backdrop" aria-hidden="true"></div>
+  <div class="placement-onboarding-modal" id="placement-onboarding-modal" role="dialog" aria-modal="true" aria-labelledby="placement-modal-title" aria-hidden="true">
+    <div class="placement-modal-header">
+      <div class="placement-modal-header-text">
+        <span class="placement-modal-kicker">Định vị lộ trình cá nhân • Triết học Mác – Lênin (PHI1001)</span>
+        <h2 class="placement-modal-title" id="placement-modal-title">Chọn xuất phát điểm học tập của bạn</h2>
+        <p class="placement-modal-subtitle">
+          Chọn mức độ hiện tại để mở đúng chương học phù hợp — các chương tiếp theo mở khóa mềm tuần tự và luôn có thể thay đổi bất cứ lúc nào.
+        </p>
+      </div>
+      <button type="button" class="ai-tutor-icon-btn" id="placement-modal-close-btn" title="Đóng hộp thoại" aria-label="Đóng hộp thoại">
+        ✕
+      </button>
+    </div>
+
+    <div class="placement-mode-tabs" role="tablist" aria-label="Chế độ chọn xuất phát điểm">
+      <button type="button" class="placement-mode-tab-btn is-active" id="placement-mode-tab-quick" role="tab" aria-selected="true" data-placement-mode="quick">
+        🎯 Chế độ A: Chọn nhanh trình độ
+      </button>
+      <button type="button" class="placement-mode-tab-btn" id="placement-mode-tab-diagnostic" role="tab" aria-selected="false" data-placement-mode="diagnostic">
+        🧪 Chế độ B: Test chẩn đoán 6 câu (2 phút)
+      </button>
+    </div>
+
+    <div class="placement-modal-body">
+      <!-- CHẾ ĐỘ A: 3 THẺ CHỌN NHANH KIỂU CHESS.COM -->
+      <div class="placement-mode-panel is-active" id="placement-panel-quick" role="tabpanel" aria-labelledby="placement-mode-tab-quick">
+        <div class="placement-cards-grid">
+          <button type="button" class="placement-level-card" id="placement-card-ch1" data-placement-level="ch1">
+            <div class="placement-card-top">
+              <span class="placement-card-icon" aria-hidden="true">🌱</span>
+              <span class="placement-card-badge">Cơ bản • Tuần tự</span>
+            </div>
+            <h3 class="placement-card-title">Mới bắt đầu từ đầu</h3>
+            <p class="placement-card-desc">
+              Mở khóa <strong>Chương 1 (Nhập môn)</strong>; Chương 2 và Chương 3 ở trạng thái khóa mềm tuần tự.
+            </p>
+            <div class="placement-card-tags">
+              <span class="placement-tag placement-tag-open">🔓 Chương 1</span>
+              <span class="placement-tag placement-tag-lock">🔒 Chương 2</span>
+              <span class="placement-tag placement-tag-lock">🔒 Chương 3</span>
+            </div>
+            <span class="placement-card-cta">Chọn xuất phát từ Chương 1 →</span>
+          </button>
+
+          <button type="button" class="placement-level-card" id="placement-card-ch2" data-placement-level="ch2">
+            <div class="placement-card-top">
+              <span class="placement-card-icon" aria-hidden="true">📘</span>
+              <span class="placement-card-badge is-blue">Trung cấp • Tăng tốc</span>
+            </div>
+            <h3 class="placement-card-title">Đã nắm Chương 1 – Học tiếp Chương 2</h3>
+            <p class="placement-card-desc">
+              Mở khóa sẵn <strong>Chương 1 &amp; Chương 2</strong>; Chương 3 ở trạng thái khóa mềm.
+            </p>
+            <div class="placement-card-tags">
+              <span class="placement-tag placement-tag-open">🔓 Chương 1 &amp; 2</span>
+              <span class="placement-tag placement-tag-lock">🔒 Chương 3</span>
+            </div>
+            <span class="placement-card-cta">Chọn xuất phát từ Chương 2 →</span>
+          </button>
+
+          <button type="button" class="placement-level-card" id="placement-card-all" data-placement-level="all">
+            <div class="placement-card-top">
+              <span class="placement-card-icon" aria-hidden="true">🎓</span>
+              <span class="placement-card-badge is-gold">Tổng ôn • Mở toàn bộ</span>
+            </div>
+            <h3 class="placement-card-title">Ôn thi tổng hợp cuối kỳ</h3>
+            <p class="placement-card-desc">
+              Mở khóa toàn bộ <strong>cả 3 Chương và Phòng thi thử 45 phút</strong> ngay lập tức.
+            </p>
+            <div class="placement-card-tags">
+              <span class="placement-tag placement-tag-open">🔓 Cả 3 Chương</span>
+              <span class="placement-tag placement-tag-open">🔓 Thi thử 45 phút</span>
+            </div>
+            <span class="placement-card-cta">Mở khóa toàn bộ ngay →</span>
+          </button>
+        </div>
+
+        <button type="button" class="placement-diag-switch-banner" id="placement-switch-to-diag-btn">
+          <div class="placement-diag-switch-text">
+            <strong>🧪 Chưa chắc mình đang ở đâu? Làm nhanh 6 câu trắc nghiệm chẩn đoán (2 câu/chương)</strong>
+            <span>Hệ thống rút ngẫu nhiên 6 câu từ ngân hàng chuẩn Bộ GD&amp;ĐT để chấm điểm và xếp lộ trình phù hợp nhất cho bạn.</span>
+          </div>
+          <span class="placement-diag-switch-cta">Làm bài 2 phút →</span>
+        </button>
+      </div>
+
+      <!-- CHẾ ĐỘ B: BÀI TEST CHẨN ĐOÁN NHANH 6 CÂU (2 CÂU/CHƯƠNG) -->
+      <div class="placement-mode-panel" id="placement-panel-diagnostic" role="tabpanel" aria-labelledby="placement-mode-tab-diagnostic">
+        <div class="placement-diag-toolbar">
+          <button type="button" class="btn btn-secondary btn-sm" id="placement-back-to-quick-btn">
+            ← Quay lại chọn nhanh
+          </button>
+          <span class="placement-diag-progress-pill" id="placement-diag-progress">Đã chọn: 0 / 6 câu</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="placement-diag-reshuffle-btn">
+            ↻ Đổi bộ 6 câu mới
+          </button>
+        </div>
+
+        <div class="placement-diag-result-card" id="placement-diag-result" aria-live="polite"></div>
+
+        <div class="placement-diag-questions-list" id="placement-diag-questions-list"></div>
+
+        <div class="placement-diag-footer">
+          <span class="placement-diag-hint" id="placement-diag-hint">
+            Chọn đáp án cho đủ 6 câu (2 câu/chương) rồi bấm Nộp bài chẩn đoán.
+          </span>
+          <button type="button" class="btn btn-primary" id="placement-diag-submit-btn">
+            ✅ Nộp bài chẩn đoán
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL LỐI THOÁT KHÓA MỀM (SOFT-LOCK UX) -->
+  <div class="soft-lock-backdrop" id="soft-lock-backdrop" aria-hidden="true"></div>
+  <div class="soft-lock-modal" id="soft-lock-modal" role="dialog" aria-modal="true" aria-labelledby="soft-lock-modal-title" aria-hidden="true">
+    <div class="soft-lock-header">
+      <div class="soft-lock-header-left">
+        <div class="soft-lock-emblem" aria-hidden="true">🔒</div>
+        <div>
+          <span class="soft-lock-kicker">Lộ trình học tuần tự • Khóa mềm</span>
+          <h3 class="soft-lock-title" id="soft-lock-modal-title">Chương đang ở trạng thái Khóa mềm</h3>
+        </div>
+      </div>
+      <button type="button" class="soft-lock-close-btn" id="soft-lock-close-btn" title="Đóng hộp thoại" aria-label="Đóng hộp thoại">
+        ✕
+      </button>
+    </div>
+
+    <div class="soft-lock-body">
+      <p class="soft-lock-subtitle" id="soft-lock-modal-subtitle">
+        Hoàn thành Chương trước và đạt ≥ 6.0đ trắc nghiệm để mở khóa tự động, hoặc chọn mở khóa học trước nếu bạn đã có nền tảng.
+      </p>
+
+      <div class="soft-lock-progress-card">
+        <div class="soft-lock-summary-line" id="soft-lock-progress-summary">
+          Lý thuyết: 0/2 bài • Trắc nghiệm: 0.0/6.0đ
+        </div>
+
+        <div class="soft-lock-metric-row">
+          <div class="soft-lock-metric-top">
+            <span id="soft-lock-theory-label">📖 Lý thuyết Chương 1</span>
+            <strong id="soft-lock-theory-value">0 / 2 bài</strong>
+          </div>
+          <div class="soft-lock-bar-track">
+            <div class="soft-lock-bar-fill" id="soft-lock-theory-bar" style="width:0%;"></div>
+          </div>
+        </div>
+
+        <div class="soft-lock-metric-row">
+          <div class="soft-lock-metric-top">
+            <span id="soft-lock-quiz-label">📝 Điểm trắc nghiệm Chương 1</span>
+            <strong id="soft-lock-quiz-value">0.0 / 6.0đ</strong>
+          </div>
+          <div class="soft-lock-bar-track">
+            <div class="soft-lock-bar-fill" id="soft-lock-quiz-bar" style="width:0%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="soft-lock-actions">
+        <button type="button" class="btn btn-primary soft-lock-primary-btn" id="soft-lock-return-btn">
+          Quay lại học tiếp Chương đang mở
+        </button>
+        <button type="button" class="btn btn-softlock-bypass" id="soft-lock-bypass-btn">
+          🔓 Bỏ qua điều kiện, mở khóa học trước
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- BANNER CHÚC MỪNG TỰ ĐỘNG MỞ KHÓA CHƯƠNG MỚI -->
+  <div class="chapter-unlock-celebration" id="chapter-unlock-celebration" role="status" aria-live="polite" aria-hidden="true">
+    <div class="chapter-unlock-emblem" aria-hidden="true">🎉</div>
+    <div class="chapter-unlock-content">
+      <div class="chapter-unlock-title">Chúc mừng! Đã mở khóa chương mới</div>
+      <p class="chapter-unlock-message" id="chapter-unlock-message">
+        Bạn đã chinh phục xong Chương 1 và mở khóa Chương 2!
+      </p>
+    </div>
+    <div class="chapter-unlock-actions">
+      <button type="button" class="btn btn-primary btn-sm" id="chapter-unlock-go-btn">
+        Học ngay →
+      </button>
+      <button type="button" class="chapter-unlock-close-btn" id="chapter-unlock-close-btn" aria-label="Đóng thông báo chúc mừng">
+        ✕
+      </button>
     </div>
   </div>
 

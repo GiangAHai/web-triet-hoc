@@ -560,3 +560,97 @@ export async function saveAiChatHistoryToFirestore(uid, lessonId, messages) {
     return false;
   }
 }
+
+/**
+ * Chuẩn hóa cấu trúc dữ liệu tiến độ mở khóa lộ trình 3 Chương
+ * @param {Object} raw
+ * @returns {{ initialized: boolean, startingLevel: "ch1"|"ch2"|"all", unlockedMaxChapter: number, bypassedChapters: string[], updatedAt: string }}
+ */
+function normalizeProgressionPayload(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const allowedLevels = ["ch1", "ch2", "all"];
+  const startingLevel = allowedLevels.includes(src.startingLevel) ? src.startingLevel : "ch1";
+  const parsedMax = parseInt(src.unlockedMaxChapter, 10);
+  const unlockedMaxChapter = Number.isFinite(parsedMax)
+    ? Math.min(3, Math.max(1, parsedMax))
+    : (startingLevel === "all" ? 3 : (startingLevel === "ch2" ? 2 : 1));
+  const rawBypassed = Array.isArray(src.bypassedChapters) ? src.bypassedChapters : [];
+  const bypassedChapters = Array.from(
+    new Set(
+      rawBypassed.filter(function (ch) {
+        return ch === "chuong_2" || ch === "chuong_3";
+      })
+    )
+  );
+
+  let updatedAtStr = "";
+  if (src.updatedAt && typeof src.updatedAt.toDate === "function") {
+    try {
+      updatedAtStr = src.updatedAt.toDate().toISOString();
+    } catch (e) {
+      updatedAtStr = "";
+    }
+  } else if (typeof src.updatedAt === "string") {
+    updatedAtStr = src.updatedAt;
+  }
+
+  return {
+    initialized: Boolean(src.initialized),
+    startingLevel: startingLevel,
+    unlockedMaxChapter: unlockedMaxChapter,
+    bypassedChapters: bypassedChapters,
+    updatedAt: updatedAtStr
+  };
+}
+
+/**
+ * 13. Tải trạng thái xuất phát điểm & mở khóa lộ trình từ Cloud Firestore:
+ *     users/{uid}/learning_data/progression
+ * @param {string} uid
+ * @returns {Promise<{ initialized: boolean, startingLevel: string, unlockedMaxChapter: number, bypassedChapters: string[], updatedAt: string }|null>}
+ */
+export async function loadProgressionStateFromFirestore(uid) {
+  if (!uid || !db) return null;
+  try {
+    const ref = doc(db, "users", uid, "learning_data", "progression");
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+    return normalizeProgressionPayload(snap.data());
+  } catch (err) {
+    console.error("[Firestore Read Error] Không thể tải trạng thái mở khóa lộ trình:", err);
+    return null;
+  }
+}
+
+/**
+ * 14. Lưu trạng thái xuất phát điểm & mở khóa lộ trình lên Cloud Firestore:
+ *     users/{uid}/learning_data/progression
+ * @param {string} uid
+ * @param {Object} progressionData
+ * @returns {Promise<boolean>}
+ */
+export async function saveProgressionStateToFirestore(uid, progressionData) {
+  if (!uid || !db) return false;
+  try {
+    const normalized = normalizeProgressionPayload(progressionData);
+    const safeUpdatedAt = normalized.updatedAt || new Date().toISOString();
+    const ref = doc(db, "users", uid, "learning_data", "progression");
+    await setDoc(
+      ref,
+      {
+        uid: uid,
+        initialized: normalized.initialized,
+        startingLevel: normalized.startingLevel,
+        unlockedMaxChapter: normalized.unlockedMaxChapter,
+        bypassedChapters: normalized.bypassedChapters,
+        updatedAt: safeUpdatedAt,
+        updatedAtServer: serverTimestamp()
+      },
+      { merge: true }
+    );
+    return true;
+  } catch (err) {
+    console.error("[Firestore Write Error] Không thể lưu trạng thái mở khóa lộ trình:", err);
+    return false;
+  }
+}

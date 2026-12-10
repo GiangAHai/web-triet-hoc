@@ -37,7 +37,9 @@ import {
   fetchStudentProfile,
   saveStudentMajorToFirestore,
   loadAiChatHistoryFromFirestore,
-  saveAiChatHistoryToFirestore
+  saveAiChatHistoryToFirestore,
+  loadProgressionStateFromFirestore,
+  saveProgressionStateToFirestore
 } from "./auth.js";
 
 // Cấu hình Worker cho Mozilla PDF.js v3.11.174
@@ -194,6 +196,37 @@ let activitySelectedDateKey = "";
 let activeStudentUser = null;
 let studentProgressMap = {};
 let completedLessons = new Set();
+
+/* Trạng thái Onboarding Placement kiểu Chess.com & Lộ trình Khóa mềm 3 Chương */
+const PROGRESSION_STORAGE_KEY = "triethoc_progression_state";
+const PROGRESSION_SCOPED_PREFIX = "triethoc_progression_state_";
+let progressionState = {
+  initialized: false,
+  startingLevel: "ch1",
+  unlockedMaxChapter: 1,
+  bypassedChapters: [],
+  updatedAt: ""
+};
+
+let placementModalState = {
+  isOpen: false,
+  isFirstTime: false,
+  mode: "quick", // "quick" | "diagnostic"
+  questions: [],
+  answers: {},
+  submitted: false,
+  result: null
+};
+
+let softLockModalContext = {
+  isOpen: false,
+  targetChapterId: "",
+  targetLessonId: "",
+  onBypassAction: null
+};
+
+let celebrationAutoHideTimer = null;
+let celebrationTargetLessonId = "";
 
 let currentActiveViewId = "view-overview";
 let currentLessonId = "";
@@ -520,7 +553,8 @@ function resolveOverviewInProgressLessonId(lessonKeys) {
     lastReadingState &&
     lastReadingState.lessonId &&
     LESSONS_DATA[lastReadingState.lessonId] &&
-    !completedLessons.has(lastReadingState.lessonId)
+    !completedLessons.has(lastReadingState.lessonId) &&
+    isLessonUnlocked(lastReadingState.lessonId)
   ) {
     return lastReadingState.lessonId;
   }
@@ -528,13 +562,14 @@ function resolveOverviewInProgressLessonId(lessonKeys) {
   if (
     currentLessonId &&
     LESSONS_DATA[currentLessonId] &&
-    !completedLessons.has(currentLessonId)
+    !completedLessons.has(currentLessonId) &&
+    isLessonUnlocked(currentLessonId)
   ) {
     return currentLessonId;
   }
 
   for (let i = 0; i < lessonKeys.length; i++) {
-    if (!completedLessons.has(lessonKeys[i])) {
+    if (!completedLessons.has(lessonKeys[i]) && isLessonUnlocked(lessonKeys[i])) {
       return lessonKeys[i];
     }
   }
@@ -603,18 +638,26 @@ function renderOverviewPathwayCards() {
     railNodesEl.innerHTML = lessonKeys.map(function (key, idx) {
       const item = LESSONS_DATA[key] || {};
       const isDone = completedLessons.has(key);
-      const isCurrent = !isDone && key === inProgressId;
-      const stateClass = isDone ? "is-done" : (isCurrent ? "is-current" : "is-pending");
-      const statusText = isDone ? "Đã hoàn thành" : (isCurrent ? "Đang học dở" : "Chưa học");
+      const unlocked = isDone || isLessonUnlocked(key);
+      const isLocked = !unlocked;
+      const isCurrent = !isDone && !isLocked && key === inProgressId;
+      const stateClass = isDone
+        ? "is-done"
+        : (isLocked ? "is-soft-locked" : (isCurrent ? "is-current" : "is-pending"));
+      const chapNum = getChapterNumber(resolveLessonChapterId(key, item));
+      const lockCond = isLocked ? getSoftLockConditionText(chapNum) : "";
+      const statusText = isDone
+        ? "Đã hoàn thành"
+        : (isLocked ? "Khóa mềm: " + lockCond : (isCurrent ? "Đang học dở" : "Chưa học"));
       const shortChap = getShortRoadmapChapterTag(key, item);
       const safeTitle = escapeHtml(item.title || key);
       return (
         '<button type="button" role="listitem" class="roadmap-node-btn ' + stateClass + '"' +
           ' data-roadmap-lesson="' + escapeHtml(key) + '"' +
           ' style="--node-idx:' + idx + ';"' +
-          ' title="Chuyên đề ' + (idx + 1) + ': ' + safeTitle + ' (' + statusText + ')"' +
-          ' aria-label="Mở chuyên đề ' + (idx + 1) + ': ' + safeTitle + ' - ' + statusText + '">' +
-          '<span class="roadmap-node-circle" aria-hidden="true">' + (isDone ? "✓" : (idx + 1)) + '</span>' +
+          ' title="Chuyên đề ' + (idx + 1) + ': ' + safeTitle + ' (' + escapeHtml(statusText) + ')"' +
+          ' aria-label="Mở chuyên đề ' + (idx + 1) + ': ' + safeTitle + ' - ' + escapeHtml(statusText) + '">' +
+          '<span class="roadmap-node-circle" aria-hidden="true">' + (isDone ? "✓" : (isLocked ? "🔒" : (idx + 1))) + '</span>' +
           '<span class="roadmap-node-label">Bài ' + (idx + 1) + '</span>' +
           '<span class="roadmap-node-sub">' + shortChap + '</span>' +
         '</button>'
@@ -627,20 +670,30 @@ function renderOverviewPathwayCards() {
   gridEl.innerHTML = lessonKeys.map(function (key, idx) {
     const item = LESSONS_DATA[key] || {};
     const isDone = completedLessons.has(key);
-    const isCurrent = !isDone && key === inProgressId;
-    const stateClass = isDone ? "is-done" : (isCurrent ? "is-current" : "is-pending");
+    const unlocked = isDone || isLessonUnlocked(key);
+    const isLocked = !unlocked;
+    const isCurrent = !isDone && !isLocked && key === inProgressId;
+    const stateClass = isDone
+      ? "is-done"
+      : (isLocked ? "is-soft-locked" : (isCurrent ? "is-current" : "is-pending"));
+    const chapNum = getChapterNumber(resolveLessonChapterId(key, item));
+    const lockHintHtml = isLocked
+      ? '<div class="soft-lock-condition-hint">' + escapeHtml(getSoftLockConditionText(chapNum)) + '</div>'
+      : "";
     const statusPillHtml = isDone
       ? '<span class="pathway-status-pill is-done">✓ Đã hoàn thành</span>'
-      : (isCurrent
-          ? '<span class="pathway-status-pill is-current">● Đang học dở</span>'
-          : '<span class="pathway-status-pill is-pending">○ Chưa học</span>');
+      : (isLocked
+          ? '<span class="pathway-status-pill is-locked">🔒 Khóa mềm</span>'
+          : (isCurrent
+              ? '<span class="pathway-status-pill is-current">● Đang học dở</span>'
+              : '<span class="pathway-status-pill is-pending">○ Chưa học</span>'));
     const badgeText = item.badge || ("Chuyên đề " + (idx + 1));
     const startPg = item.slideStartPage || 1;
     const descText = item.shortDesc || item.summary || ("Bắt đầu tại Slide trang " + startPg);
     return (
       '<button type="button" class="pathway-lesson-card ' + stateClass + '" data-pathway-lesson="' + escapeHtml(key) + '" style="--card-idx:' + idx + ';">' +
         '<div class="pathway-card-left">' +
-          '<span class="pathway-number-circle">' + (isDone ? "✓" : (idx + 1)) + '</span>' +
+          '<span class="pathway-number-circle">' + (isDone ? "✓" : (isLocked ? "🔒" : (idx + 1))) + '</span>' +
           '<div class="pathway-card-text">' +
             '<div class="pathway-card-meta-row">' +
               '<span class="pathway-card-kicker">' + escapeHtml(badgeText) + " • Slide trang " + startPg + '</span>' +
@@ -648,6 +701,7 @@ function renderOverviewPathwayCards() {
             '</div>' +
             '<div class="pathway-card-title">' + escapeHtml(item.title || key) + '</div>' +
             '<div class="pathway-card-desc">' + escapeHtml(descText) + '</div>' +
+            lockHintHtml +
           '</div>' +
         '</div>' +
         '<span class="pathway-arrow" aria-hidden="true">&gt;</span>' +
@@ -698,46 +752,77 @@ function renderRoadmapChapters() {
   const lessonKeys = getLessonKeys();
 
   container.innerHTML = CURRICULUM_CHAPTERS_META.map(function (chap, idx) {
+    const chapNum = idx + 1;
     const chapLessonKeys = lessonKeys.filter(function (k) {
       return resolveLessonChapterId(k, LESSONS_DATA[k]) === chap.chapterId;
     });
     const firstLessonKey = chapLessonKeys[0] || lessonKeys[0] || "";
     const doneInChap = chapLessonKeys.filter(function (k) { return completedLessons.has(k); }).length;
+    const unlocked = isChapterUnlocked(chap.chapterId);
+    const isBypassed = unlocked && progressionState.bypassedChapters.indexOf(chap.chapterId) !== -1;
+
+    let softLockNoticeHtml = "";
+    if (!unlocked && chapNum > 1) {
+      const prevChapId = getChapterIdByNum(chapNum - 1);
+      const prevMetrics = getChapterMasteryMetrics(prevChapId);
+      softLockNoticeHtml =
+        '<div class="chapter-softlock-notice">' +
+          '<strong>🔒 ' + escapeHtml(getSoftLockConditionText(chapNum)) + '</strong>' +
+          '<span>Hiện tại Chương ' + (chapNum - 1) + ': Lý thuyết ' + prevMetrics.completedCount + '/' + prevMetrics.totalLessons +
+          ' bài • Trắc nghiệm ' + prevMetrics.bestScore10.toFixed(1) + '/6.0đ</span>' +
+        '</div>';
+    }
 
     const topicsListHtml = chapLessonKeys.length > 0
       ? chapLessonKeys.map(function (k) {
           const item = LESSONS_DATA[k] || {};
           const isDone = completedLessons.has(k);
           const pgInfo = item.slideStartPage ? (" (Tr." + item.slideStartPage + ")") : "";
+          const linkClass = "roadmap-lesson-link-btn select-chapter-shortcut" +
+            (isDone ? " is-done" : (!unlocked ? " is-soft-locked" : ""));
+          const actionLabel = unlocked ? "Mở bài →" : "🔒 Khóa mềm";
+          const actionColor = unlocked ? "var(--color-primary-active)" : "#92400E";
           return (
             '<li>' +
-              '<button type="button" class="roadmap-lesson-link-btn select-chapter-shortcut' + (isDone ? " is-done" : "") + '" data-lesson-target="' + k + '">' +
-                '<span>' + (isDone ? "✓ " : "• ") + (item.title || k) + pgInfo + '</span>' +
-                '<span style="font-size:0.75rem;color:var(--color-primary-active);white-space:nowrap;">Mở bài →</span>' +
+              '<button type="button" class="' + linkClass + '" data-lesson-target="' + k + '">' +
+                '<span>' + (isDone ? "✓ " : (!unlocked ? "🔒 " : "• ")) + escapeHtml((item.title || k) + pgInfo) + '</span>' +
+                '<span style="font-size:0.75rem;color:' + actionColor + ';white-space:nowrap;">' + actionLabel + '</span>' +
               '</button>' +
             '</li>'
           );
         }).join("")
       : "<li>• Đang cập nhật chuyên đề cho chương này</li>";
 
-    const btnClass = "btn btn-primary btn-sm chapter-start-btn select-chapter-shortcut";
+    const statusBadgeHtml = !unlocked
+      ? '<span class="soft-lock-badge">🔒 Khóa mềm</span>'
+      : (isBypassed
+          ? '<span class="chapter-bypassed-badge">🔓 Đã mở học trước</span>'
+          : '<span class="academic-badge">' + doneInChap + "/" + chapLessonKeys.length + " hoàn thành</span>");
+
+    const btnClass = unlocked
+      ? "btn btn-primary btn-sm chapter-start-btn select-chapter-shortcut"
+      : "btn btn-secondary btn-sm chapter-start-btn select-chapter-shortcut";
+    const footerBtnText = unlocked
+      ? ("Vào học Chương " + chapNum + " →")
+      : ("🔒 Mở khóa Chương " + chapNum);
 
     return (
-      '<article class="chapter-overview-card">' +
+      '<article class="chapter-overview-card' + (!unlocked ? " is-soft-locked" : "") + '">' +
         '<div>' +
-          '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;">' +
+          '<div style="display:flex;justify-content:space-between;align-items:center;gap:0.5rem;flex-wrap:wrap;">' +
             '<span class="chapter-number-tag">' + chap.tagLabel + '</span>' +
-            '<span class="academic-badge">' + doneInChap + "/" + chapLessonKeys.length + " hoàn thành</span>" +
+            statusBadgeHtml +
           '</div>' +
           '<h3 class="chapter-card-title">' + chap.title + '</h3>' +
           '<ul class="chapter-topic-list">' + topicsListHtml + '</ul>' +
+          softLockNoticeHtml +
         '</div>' +
         '<div class="chapter-card-footer">' +
           '<span style="font-size:0.8rem;color:var(--text-muted);font-weight:600;">' +
             String(chapLessonKeys.length).padStart(2, "0") + " Chuyên đề • " + chap.pagesRange +
           '</span>' +
           '<button type="button" class="' + btnClass + '" data-lesson-target="' + firstLessonKey + '">' +
-            "Vào học Chương " + (idx + 1) + " →" +
+            footerBtnText +
           '</button>' +
         '</div>' +
       '</article>'
@@ -752,11 +837,14 @@ function syncHorizontalLessonToolbar(lessonId) {
   if (selectEl) {
     selectEl.innerHTML = lessonKeys.map(function (key) {
       const item = LESSONS_DATA[key] || {};
-      const checkPrefix = completedLessons.has(key) ? "✓ " : "○ ";
+      const isDone = completedLessons.has(key);
+      const isLocked = !isDone && !isLessonUnlocked(key);
+      const checkPrefix = isDone ? "✓ " : (isLocked ? "🔒 " : "○ ");
       const chapPrefix = item.badge ? (item.badge.split("•")[0].trim() + " — ") : "";
       const pgSuffix = item.slideStartPage ? (" [Slide tr." + item.slideStartPage + "]") : "";
+      const lockSuffix = isLocked ? " (Khóa mềm)" : "";
       const selectedAttr = (key === lessonId) ? " selected" : "";
-      return '<option value="' + key + '"' + selectedAttr + '>' + checkPrefix + chapPrefix + (item.title || key) + pgSuffix + '</option>';
+      return '<option value="' + key + '"' + selectedAttr + '>' + checkPrefix + chapPrefix + (item.title || key) + pgSuffix + lockSuffix + '</option>';
     }).join("");
     selectEl.value = lessonId;
   }
@@ -765,7 +853,21 @@ function syncHorizontalLessonToolbar(lessonId) {
   const prevBtn = document.getElementById("prev-lesson-btn");
   const nextBtn = document.getElementById("next-lesson-btn");
   if (prevBtn) prevBtn.disabled = (currentIdx <= 0);
-  if (nextBtn) nextBtn.disabled = (currentIdx === -1 || currentIdx >= lessonKeys.length - 1);
+  if (nextBtn) {
+    const hasNext = (currentIdx !== -1 && currentIdx < lessonKeys.length - 1);
+    nextBtn.disabled = !hasNext;
+    if (hasNext) {
+      const nextKey = lessonKeys[currentIdx + 1];
+      const nextLocked = !completedLessons.has(nextKey) && !isLessonUnlocked(nextKey);
+      nextBtn.textContent = nextLocked ? "Bài tiếp theo 🔒 →" : "Bài tiếp theo →";
+      nextBtn.title = nextLocked
+        ? getSoftLockConditionText(getChapterNumber(resolveLessonChapterId(nextKey, LESSONS_DATA[nextKey])))
+        : "Chuyển sang bài học tiếp theo";
+    } else {
+      nextBtn.textContent = "Bài tiếp theo →";
+      nextBtn.title = "";
+    }
+  }
 
   const completeBtnLabel = document.getElementById("complete-btn-label");
   const completeBtn = document.getElementById("toggle-complete-lesson-btn");
@@ -1373,6 +1475,9 @@ async function handleToggleCompleteLesson() {
         : "✓ Đã cập nhật tiến độ học tập trên tài khoản của bạn.",
       isNowDone ? "success" : "info"
     );
+    if (isNowDone) {
+      await checkAndTriggerAutoChapterUnlock(targetChapterId);
+    }
   }
 }
 
@@ -1689,16 +1794,20 @@ function openRelatedLessonById(targetLessonId) {
   const safeId = LESSONS_DATA[targetLessonId] ? targetLessonId : (keys[0] || "");
   if (!safeId) return;
 
-  switchDashboardView("view-materials", { skipSlideRender: true });
-  selectLesson(safeId, { skipSaveReading: false });
-  activateMaterialTab("summary", { skipSaveReading: false });
-
-  const lesson = LESSONS_DATA[safeId] || {};
-  showFriendlyBanner(
-    "📖 Đã mở lý thuyết: " + (lesson.badge ? lesson.badge + " — " : "") + (lesson.title || safeId),
-    "info",
-    3500
-  );
+  attemptOpenLesson(safeId, {
+    switchView: true,
+    skipSlideRender: true,
+    selectOptions: { skipSaveReading: false },
+    onAfterOpen: function () {
+      activateMaterialTab("summary", { skipSaveReading: false });
+      const lesson = LESSONS_DATA[safeId] || {};
+      showFriendlyBanner(
+        "📖 Đã mở lý thuyết: " + (lesson.badge ? lesson.badge + " — " : "") + (lesson.title || safeId),
+        "info",
+        3500
+      );
+    }
+  });
 }
 
 function getExplainMistakeCacheKey(questionId, chosenAnswerKey) {
@@ -2065,6 +2174,7 @@ async function handleCheckAnswer(questionId) {
   }
   renderLearningJourneyView();
   await recordStudyActivityForStreak("quiz", 1);
+  await checkAndTriggerAutoChapterUnlock(targetChapterId);
 }
 
 /* ============================================================================
@@ -2732,6 +2842,8 @@ function switchPracticeMode(targetPaneId) {
     applyEssayFilterAndSearch(true);
   } else if (targetPaneId === "practice-pane-flashcards") {
     rebuildFlashcardsDeck(false);
+  } else if (targetPaneId === "practice-pane-exam") {
+    updateMockExamSoftLockBanner();
   }
 }
 
@@ -3847,21 +3959,25 @@ function handleResumeReadingClick() {
   const wasPdfTab = Boolean(lastReadingState.isPdfTab);
   const savedPdfSource = normalizePdfSource(lastReadingState.pdfSource);
 
-  switchDashboardView("view-materials", { skipSlideRender: true });
-  selectLesson(targetLessonId, {
-    targetSlidePage: targetPage,
-    targetPdfSource: savedPdfSource,
-    skipSaveReading: true
-  });
-
-  if (wasPdfTab) {
-    activateMaterialTab(savedPdfSource, {
-      targetPage: targetPage,
+  attemptOpenLesson(targetLessonId, {
+    switchView: true,
+    skipSlideRender: true,
+    selectOptions: {
+      targetSlidePage: targetPage,
+      targetPdfSource: savedPdfSource,
       skipSaveReading: true
-    });
-  } else {
-    activateMaterialTab("summary", { skipSaveReading: true });
-  }
+    },
+    onAfterOpen: function () {
+      if (wasPdfTab) {
+        activateMaterialTab(savedPdfSource, {
+          targetPage: targetPage,
+          skipSaveReading: true
+        });
+      } else {
+        activateMaterialTab("summary", { skipSaveReading: true });
+      }
+    }
+  });
 }
 
 /* ============================================================================
@@ -4264,9 +4380,14 @@ function handleGlobalSearchResultSelect(type, itemId) {
     const lesson = LESSONS_DATA[itemId];
     if (!lesson) return;
     const targetPage = Math.max(1, Number(lesson.slideStartPage) || 1);
-    switchDashboardView("view-materials", { skipSlideRender: true });
-    selectLesson(itemId, { targetSlidePage: targetPage, targetPdfSource: "slide", skipSaveReading: true });
-    activateMaterialTab("slide", { targetPage: targetPage });
+    attemptOpenLesson(itemId, {
+      switchView: true,
+      skipSlideRender: true,
+      selectOptions: { targetSlidePage: targetPage, targetPdfSource: "slide", skipSaveReading: true },
+      onAfterOpen: function () {
+        activateMaterialTab("slide", { targetPage: targetPage });
+      }
+    });
     return;
   }
 
@@ -5751,6 +5872,941 @@ async function generateAdaptiveFlashcardsDrill() {
   }
 }
 
+/* ============================================================================
+   ONBOARDING PLACEMENT KIỂU CHESS.COM & LỘ TRÌNH KHÓA MỀM 3 CHƯƠNG
+   Lưu tại localStorage ("triethoc_progression_state") & Firestore (users/{uid}/learning_data/progression)
+   ============================================================================ */
+
+function getChapterNumber(chapterIdOrNum) {
+  if (typeof chapterIdOrNum === "number") {
+    return Math.min(3, Math.max(1, Math.round(chapterIdOrNum)));
+  }
+  const s = String(chapterIdOrNum || "").toLowerCase().trim();
+  if (s === "chuong_3" || s === "ch3" || s === "3") return 3;
+  if (s === "chuong_2" || s === "ch2" || s === "2") return 2;
+  return 1;
+}
+
+function getChapterIdByNum(num) {
+  const n = getChapterNumber(num);
+  if (n === 3) return "chuong_3";
+  if (n === 2) return "chuong_2";
+  return "chuong_1";
+}
+
+function normalizeProgressionState(raw) {
+  const src = raw && typeof raw === "object" ? raw : {};
+  const allowedLevels = ["ch1", "ch2", "all"];
+  const startingLevel = allowedLevels.indexOf(src.startingLevel) !== -1 ? src.startingLevel : "ch1";
+  const parsedMax = parseInt(src.unlockedMaxChapter, 10);
+  const defaultMax = startingLevel === "all" ? 3 : (startingLevel === "ch2" ? 2 : 1);
+  const unlockedMaxChapter = Number.isFinite(parsedMax)
+    ? Math.min(3, Math.max(1, parsedMax))
+    : defaultMax;
+  const rawBypassed = Array.isArray(src.bypassedChapters) ? src.bypassedChapters : [];
+  const bypassedChapters = Array.from(
+    new Set(
+      rawBypassed.filter(function (ch) {
+        return ch === "chuong_2" || ch === "chuong_3";
+      })
+    )
+  );
+  return {
+    initialized: Boolean(src.initialized),
+    startingLevel: startingLevel,
+    unlockedMaxChapter: unlockedMaxChapter,
+    bypassedChapters: bypassedChapters,
+    updatedAt: typeof src.updatedAt === "string" ? src.updatedAt : ""
+  };
+}
+
+function readLocalProgressionState(uid) {
+  try {
+    const primaryRaw = localStorage.getItem(PROGRESSION_STORAGE_KEY);
+    if (primaryRaw) {
+      const parsed = JSON.parse(primaryRaw);
+      if (parsed && typeof parsed === "object") {
+        if (!uid || !parsed.uid || parsed.uid === uid) {
+          return normalizeProgressionState(parsed);
+        }
+      }
+    }
+    if (uid) {
+      const scopedRaw = localStorage.getItem(PROGRESSION_SCOPED_PREFIX + uid);
+      if (scopedRaw) {
+        const scopedParsed = JSON.parse(scopedRaw);
+        if (scopedParsed && typeof scopedParsed === "object") {
+          return normalizeProgressionState(scopedParsed);
+        }
+      }
+    }
+  } catch (err) {
+    console.error("[Progression] Không thể đọc trạng thái từ localStorage:", err);
+  }
+  return null;
+}
+
+function writeLocalProgressionState(uid, stateObj) {
+  const normalized = normalizeProgressionState(stateObj);
+  const payload = Object.assign({ uid: uid || "" }, normalized);
+  try {
+    localStorage.setItem(PROGRESSION_STORAGE_KEY, JSON.stringify(payload));
+    if (uid) {
+      localStorage.setItem(PROGRESSION_SCOPED_PREFIX + uid, JSON.stringify(payload));
+    }
+  } catch (err) {
+    console.error("[Progression] Không thể lưu trạng thái vào localStorage:", err);
+  }
+}
+
+async function persistProgressionState() {
+  progressionState = normalizeProgressionState(
+    Object.assign({}, progressionState, { updatedAt: new Date().toISOString() })
+  );
+  const uid = activeStudentUser && activeStudentUser.uid ? activeStudentUser.uid : "";
+  writeLocalProgressionState(uid, progressionState);
+  if (uid) {
+    await saveProgressionStateToFirestore(uid, progressionState);
+  }
+}
+
+async function loadProgressionStateForUser(uid) {
+  progressionState = normalizeProgressionState({
+    initialized: false,
+    startingLevel: "ch1",
+    unlockedMaxChapter: 1,
+    bypassedChapters: [],
+    updatedAt: ""
+  });
+
+  const localState = readLocalProgressionState(uid);
+  if (localState) {
+    progressionState = localState;
+  }
+
+  if (!uid) return progressionState;
+
+  const remoteState = await loadProgressionStateFromFirestore(uid);
+  if (remoteState) {
+    if (!localState) {
+      progressionState = remoteState;
+    } else {
+      const localTs = localState.updatedAt ? Date.parse(localState.updatedAt) || 0 : 0;
+      const remoteTs = remoteState.updatedAt ? Date.parse(remoteState.updatedAt) || 0 : 0;
+      if (remoteTs > localTs) {
+        progressionState = remoteState;
+      } else if (remoteTs === localTs && remoteState.initialized && !localState.initialized) {
+        progressionState = remoteState;
+      } else if (localTs > remoteTs && localState.initialized) {
+        await saveProgressionStateToFirestore(uid, localState);
+      }
+    }
+    writeLocalProgressionState(uid, progressionState);
+  } else if (localState && localState.initialized) {
+    await saveProgressionStateToFirestore(uid, localState);
+  }
+
+  return progressionState;
+}
+
+function getChapterMasteryMetrics(chapterId) {
+  const chapNum = getChapterNumber(chapterId);
+  const chapId = getChapterIdByNum(chapNum);
+  const lessonKeys = getLessonKeys().filter(function (k) {
+    return resolveLessonChapterId(k, LESSONS_DATA[k]) === chapId;
+  });
+  const totalLessons = lessonKeys.length || (chapNum === 1 ? 2 : (chapNum === 2 ? 3 : 5));
+  const completedCount = lessonKeys.filter(function (k) {
+    return completedLessons.has(k);
+  }).length;
+  const isTheoryComplete = totalLessons > 0 && completedCount >= totalLessons;
+
+  const chapterQuestions = ALL_QUIZ_QUESTIONS.filter(function (q) {
+    return extractChapterIdAutomatically(q) === chapId;
+  });
+  const totalQ = chapterQuestions.length || 14;
+  const liveCorrect = chapterQuestions.filter(function (q) {
+    return quizAppState.checkedResults[q.id] && quizAppState.checkedResults[q.id].isCorrect;
+  }).length;
+  const liveScore10 = Math.round((liveCorrect / totalQ) * 100) / 10;
+
+  const docData = (studentProgressMap && studentProgressMap[chapId]) ? studentProgressMap[chapId] : {};
+  const remoteHighest = Number(docData.highestScore) || 0;
+  const remoteLast = Number(docData.lastScore) || 0;
+  const bestScore10 = Math.round(Math.max(remoteHighest, remoteLast, liveScore10) * 10) / 10;
+  const isQuizPassed = bestScore10 >= 6.0;
+
+  return {
+    chapterId: chapId,
+    chapterNum: chapNum,
+    completedCount: completedCount,
+    totalLessons: totalLessons,
+    isTheoryComplete: isTheoryComplete,
+    bestScore10: bestScore10,
+    liveCorrect: liveCorrect,
+    totalQ: totalQ,
+    isQuizPassed: isQuizPassed,
+    isChapterConquered: isTheoryComplete && isQuizPassed
+  };
+}
+
+function isChapterUnlocked(chapterIdOrNum) {
+  const chapNum = getChapterNumber(chapterIdOrNum);
+  if (chapNum <= 1) return true;
+  const chapId = getChapterIdByNum(chapNum);
+  if (progressionState.unlockedMaxChapter >= chapNum) return true;
+  if (progressionState.bypassedChapters.indexOf(chapId) !== -1) return true;
+  if (chapNum === 2 && getChapterMasteryMetrics("chuong_1").isChapterConquered) return true;
+  if (chapNum === 3 && getChapterMasteryMetrics("chuong_2").isChapterConquered) return true;
+  return false;
+}
+
+function isLessonUnlocked(lessonId) {
+  if (!lessonId || !LESSONS_DATA[lessonId]) return true;
+  const chapId = resolveLessonChapterId(lessonId, LESSONS_DATA[lessonId]);
+  return isChapterUnlocked(chapId);
+}
+
+function getSoftLockConditionText(chapterNum) {
+  const prevNum = Math.max(1, getChapterNumber(chapterNum) - 1);
+  return "Hoàn thành Chương " + prevNum + " & đạt ≥ 6.0đ trắc nghiệm để mở";
+}
+
+function detectLegacyUserProgression(uid) {
+  let hasAnyHistory = completedLessons.size > 0;
+  let maxChapterTouched = 1;
+
+  completedLessons.forEach(function (lessonId) {
+    const cNum = getChapterNumber(resolveLessonChapterId(lessonId, LESSONS_DATA[lessonId]));
+    if (cNum > maxChapterTouched) maxChapterTouched = cNum;
+  });
+
+  Object.keys(studentProgressMap || {}).forEach(function (chapId) {
+    const docData = studentProgressMap[chapId];
+    if (!docData || typeof docData !== "object") return;
+    const hasChapData =
+      (Array.isArray(docData.completedLessons) && docData.completedLessons.length > 0) ||
+      (Number(docData.attempts) || 0) > 0 ||
+      (Number(docData.highestScore) || 0) > 0 ||
+      (Number(docData.lastScore) || 0) > 0 ||
+      (Number(docData.essayAttempts) || 0) > 0 ||
+      (Number(docData.highestEssayScore) || 0) > 0;
+    if (hasChapData) {
+      hasAnyHistory = true;
+      const cNum = getChapterNumber(chapId);
+      if (cNum > maxChapterTouched) maxChapterTouched = cNum;
+    }
+  });
+
+  Object.keys(quizAppState.checkedResults || {}).forEach(function (qId) {
+    hasAnyHistory = true;
+    const qObj = ALL_QUIZ_QUESTIONS.find(function (q) { return q.id === qId; });
+    if (qObj) {
+      const cNum = getChapterNumber(extractChapterIdAutomatically(qObj));
+      if (cNum > maxChapterTouched) maxChapterTouched = cNum;
+    }
+  });
+
+  if (lastReadingState && lastReadingState.lessonId && LESSONS_DATA[lastReadingState.lessonId]) {
+    hasAnyHistory = true;
+    const cNum = getChapterNumber(resolveLessonChapterId(lastReadingState.lessonId, LESSONS_DATA[lastReadingState.lessonId]));
+    if (cNum > maxChapterTouched) maxChapterTouched = cNum;
+  }
+
+  if (uid && readLocalMockExamHistory(uid).length > 0) {
+    hasAnyHistory = true;
+    maxChapterTouched = 3;
+  }
+
+  if (Object.keys(fcMemoryMap || {}).length > 0) {
+    hasAnyHistory = true;
+  }
+
+  if (!hasAnyHistory) return null;
+
+  if (getChapterMasteryMetrics("chuong_2").isChapterConquered) {
+    maxChapterTouched = Math.max(maxChapterTouched, 3);
+  } else if (getChapterMasteryMetrics("chuong_1").isChapterConquered) {
+    maxChapterTouched = Math.max(maxChapterTouched, 2);
+  }
+
+  const clampedMax = Math.min(3, Math.max(1, maxChapterTouched));
+  const inferredLevel = clampedMax >= 3 ? "all" : (clampedMax === 2 ? "ch2" : "ch1");
+
+  return {
+    initialized: true,
+    startingLevel: inferredLevel,
+    unlockedMaxChapter: clampedMax,
+    bypassedChapters: [],
+    updatedAt: new Date().toISOString()
+  };
+}
+
+function getPlacementSummaryLabel(stateObj) {
+  const s = stateObj || progressionState;
+  if (s.startingLevel === "all" || s.unlockedMaxChapter >= 3) {
+    return "Xuất phát: Mở toàn bộ 3 Chương";
+  }
+  if (s.startingLevel === "ch2" || s.unlockedMaxChapter === 2) {
+    return "Xuất phát: Chương 1 & Chương 2";
+  }
+  return "Xuất phát: Từ Chương 1";
+}
+
+function updateMockExamSoftLockBanner() {
+  const bannerEl = document.getElementById("mock-exam-softlock-banner");
+  const descEl = document.getElementById("mock-exam-softlock-desc");
+  if (!bannerEl) return;
+
+  const ch2Unlocked = isChapterUnlocked("chuong_2");
+  const ch3Unlocked = isChapterUnlocked("chuong_3");
+  const isAllUnlocked = ch2Unlocked && ch3Unlocked;
+
+  bannerEl.classList.toggle("is-visible", !isAllUnlocked);
+  if (!isAllUnlocked && descEl) {
+    const lockedNames = [];
+    if (!ch2Unlocked) lockedNames.push("Chương 2");
+    if (!ch3Unlocked) lockedNames.push("Chương 3");
+    descEl.textContent =
+      "Đề thi thử tổng hợp bao quát cả 3 chương (" +
+      lockedNames.join(" & ") +
+      " đang khóa mềm). Bạn nên mở khóa đủ 3 chương trước khi thi thử, hoặc bấm mở khóa nhanh nếu cần thi ngay.";
+  }
+}
+
+function refreshProgressionUI() {
+  renderOverviewPathwayCards();
+  renderRoadmapChapters();
+  syncHorizontalLessonToolbar(currentLessonId);
+  updateMockExamSoftLockBanner();
+
+  const levelPill = document.getElementById("roadmap-placement-level-pill");
+  if (levelPill) {
+    levelPill.textContent = getPlacementSummaryLabel(progressionState);
+  }
+
+  document.querySelectorAll(".placement-level-card").forEach(function (card) {
+    const cardLevel = card.getAttribute("data-placement-level");
+    card.classList.toggle("is-current-level", progressionState.initialized && cardLevel === progressionState.startingLevel);
+  });
+}
+
+async function reconcileProgressionAfterBootstrap(uid) {
+  let changed = false;
+
+  if (!progressionState.initialized) {
+    const legacyDetected = detectLegacyUserProgression(uid);
+    if (legacyDetected) {
+      progressionState = legacyDetected;
+      changed = true;
+    }
+  }
+
+  if (progressionState.unlockedMaxChapter < 2 && getChapterMasteryMetrics("chuong_1").isChapterConquered) {
+    progressionState.unlockedMaxChapter = 2;
+    progressionState.initialized = true;
+    changed = true;
+  }
+  if (progressionState.unlockedMaxChapter < 3 && getChapterMasteryMetrics("chuong_2").isChapterConquered) {
+    progressionState.unlockedMaxChapter = 3;
+    progressionState.initialized = true;
+    changed = true;
+  }
+
+  if (currentLessonId && !isLessonUnlocked(currentLessonId)) {
+    const keys = getLessonKeys();
+    const firstUnlocked = keys.find(function (k) { return isLessonUnlocked(k); });
+    if (firstUnlocked) {
+      currentLessonId = firstUnlocked;
+    }
+  }
+
+  if (changed) {
+    await persistProgressionState();
+  }
+
+  refreshProgressionUI();
+
+  if (!progressionState.initialized) {
+    openPlacementOnboardingModal({ isFirstTime: true });
+  }
+}
+
+function closeChapterUnlockCelebration() {
+  const el = document.getElementById("chapter-unlock-celebration");
+  if (el) {
+    el.classList.remove("is-open");
+    el.setAttribute("aria-hidden", "true");
+  }
+  if (celebrationAutoHideTimer !== null) {
+    clearTimeout(celebrationAutoHideTimer);
+    celebrationAutoHideTimer = null;
+  }
+}
+
+function showChapterUnlockCelebration(conqueredNum, unlockedNum) {
+  const bannerEl = document.getElementById("chapter-unlock-celebration");
+  const msgEl = document.getElementById("chapter-unlock-message");
+  const goBtn = document.getElementById("chapter-unlock-go-btn");
+
+  const msg = "🎉 Chúc mừng! Bạn đã chinh phục xong Chương " + conqueredNum + " và mở khóa Chương " + unlockedNum + "!";
+  const targetChapId = getChapterIdByNum(unlockedNum);
+  const chapLesson = getLessonKeys().find(function (k) {
+    return resolveLessonChapterId(k, LESSONS_DATA[k]) === targetChapId;
+  });
+  celebrationTargetLessonId = chapLesson || "";
+
+  if (msgEl) msgEl.textContent = msg;
+  if (goBtn) goBtn.textContent = "Học Chương " + unlockedNum + " →";
+
+  if (bannerEl) {
+    bannerEl.classList.add("is-open");
+    bannerEl.setAttribute("aria-hidden", "false");
+    if (celebrationAutoHideTimer !== null) {
+      clearTimeout(celebrationAutoHideTimer);
+    }
+    celebrationAutoHideTimer = setTimeout(function () {
+      closeChapterUnlockCelebration();
+    }, 9000);
+  }
+
+  showFriendlyBanner(msg, "success", 7000);
+}
+
+async function checkAndTriggerAutoChapterUnlock(sourceChapterId) {
+  const chapNum = getChapterNumber(sourceChapterId);
+  if (chapNum === 1 && progressionState.unlockedMaxChapter < 2 && getChapterMasteryMetrics("chuong_1").isChapterConquered) {
+    progressionState.unlockedMaxChapter = 2;
+    progressionState.initialized = true;
+    await persistProgressionState();
+    refreshProgressionUI();
+    showChapterUnlockCelebration(1, 2);
+  } else if (chapNum === 2 && progressionState.unlockedMaxChapter < 3 && getChapterMasteryMetrics("chuong_2").isChapterConquered) {
+    progressionState.unlockedMaxChapter = 3;
+    progressionState.initialized = true;
+    await persistProgressionState();
+    refreshProgressionUI();
+    showChapterUnlockCelebration(2, 3);
+  }
+}
+
+function getFirstUnlockedIncompleteLesson(preferredChapterId) {
+  const keys = getLessonKeys();
+  if (preferredChapterId) {
+    const inPreferred = keys.find(function (k) {
+      return resolveLessonChapterId(k, LESSONS_DATA[k]) === preferredChapterId &&
+        isLessonUnlocked(k) &&
+        !completedLessons.has(k);
+    });
+    if (inPreferred) return inPreferred;
+  }
+
+  const anyUnlockedIncomplete = keys.find(function (k) {
+    return isLessonUnlocked(k) && !completedLessons.has(k);
+  });
+  if (anyUnlockedIncomplete) return anyUnlockedIncomplete;
+
+  if (preferredChapterId) {
+    const firstInPreferred = keys.find(function (k) {
+      return resolveLessonChapterId(k, LESSONS_DATA[k]) === preferredChapterId && isLessonUnlocked(k);
+    });
+    if (firstInPreferred) return firstInPreferred;
+  }
+
+  return keys.find(function (k) { return isLessonUnlocked(k); }) || keys[0] || "";
+}
+
+function openSoftLockModal(targetLessonId, options) {
+  const opts = options || {};
+  const lessonObj = targetLessonId ? LESSONS_DATA[targetLessonId] : null;
+  const targetChapId = opts.targetChapterId ||
+    (lessonObj ? resolveLessonChapterId(targetLessonId, lessonObj) : "chuong_2");
+  const targetNum = getChapterNumber(targetChapId);
+  const prereqNum = Math.max(1, targetNum - 1);
+  const prereqChapId = getChapterIdByNum(prereqNum);
+  const metrics = getChapterMasteryMetrics(prereqChapId);
+
+  const titleEl = document.getElementById("soft-lock-modal-title");
+  const subtitleEl = document.getElementById("soft-lock-modal-subtitle");
+  const summaryEl = document.getElementById("soft-lock-progress-summary");
+  const theoryLabelEl = document.getElementById("soft-lock-theory-label");
+  const theoryValEl = document.getElementById("soft-lock-theory-value");
+  const theoryBarEl = document.getElementById("soft-lock-theory-bar");
+  const quizLabelEl = document.getElementById("soft-lock-quiz-label");
+  const quizValEl = document.getElementById("soft-lock-quiz-value");
+  const quizBarEl = document.getElementById("soft-lock-quiz-bar");
+  const returnBtn = document.getElementById("soft-lock-return-btn");
+
+  const lessonTitleText = lessonObj && lessonObj.title ? (' ("' + lessonObj.title + '")') : "";
+
+  if (titleEl) {
+    titleEl.textContent = "Chương " + targetNum + " đang ở trạng thái Khóa mềm";
+  }
+  if (subtitleEl) {
+    subtitleEl.textContent =
+      "Để mở khóa Chương " + targetNum + lessonTitleText + " theo lộ trình chuẩn, hãy hoàn thành hết " +
+      metrics.totalLessons + " chuyên đề lý thuyết và đạt ≥ 6.0đ trắc nghiệm Chương " + prereqNum + ".";
+  }
+  if (summaryEl) {
+    summaryEl.textContent =
+      "Lý thuyết: " + metrics.completedCount + "/" + metrics.totalLessons +
+      " bài • Trắc nghiệm: " + metrics.bestScore10.toFixed(1) + "/6.0đ";
+  }
+
+  const theoryPct = metrics.totalLessons > 0
+    ? Math.min(100, Math.round((metrics.completedCount / metrics.totalLessons) * 100))
+    : 0;
+  const quizPct = Math.min(100, Math.round((metrics.bestScore10 / 6.0) * 100));
+
+  if (theoryLabelEl) theoryLabelEl.textContent = "📖 Lý thuyết Chương " + prereqNum;
+  if (theoryValEl) {
+    theoryValEl.textContent = metrics.completedCount + " / " + metrics.totalLessons + " bài" +
+      (metrics.isTheoryComplete ? " ✓" : "");
+  }
+  if (theoryBarEl) {
+    theoryBarEl.style.width = theoryPct + "%";
+    theoryBarEl.classList.toggle("is-met", metrics.isTheoryComplete);
+  }
+
+  if (quizLabelEl) quizLabelEl.textContent = "📝 Điểm trắc nghiệm Chương " + prereqNum;
+  if (quizValEl) {
+    quizValEl.textContent = metrics.bestScore10.toFixed(1) + " / 6.0đ" +
+      (metrics.isQuizPassed ? " ✓" : "");
+  }
+  if (quizBarEl) {
+    quizBarEl.style.width = quizPct + "%";
+    quizBarEl.classList.toggle("is-met", metrics.isQuizPassed);
+  }
+
+  if (returnBtn) {
+    if (metrics.isTheoryComplete && !metrics.isQuizPassed) {
+      returnBtn.textContent = "Làm trắc nghiệm Chương " + prereqNum + " để mở khóa";
+    } else {
+      returnBtn.textContent = "Quay lại học tiếp Chương đang mở";
+    }
+  }
+
+  softLockModalContext = {
+    isOpen: true,
+    targetChapterId: targetChapId,
+    targetLessonId: targetLessonId || "",
+    onBypassAction: typeof opts.onBypassAction === "function" ? opts.onBypassAction : null
+  };
+
+  const backdrop = document.getElementById("soft-lock-backdrop");
+  const modal = document.getElementById("soft-lock-modal");
+  if (backdrop) {
+    backdrop.classList.add("is-open");
+    backdrop.setAttribute("aria-hidden", "false");
+  }
+  if (modal) {
+    modal.classList.add("is-open");
+    modal.setAttribute("aria-hidden", "false");
+  }
+}
+
+function closeSoftLockModal() {
+  softLockModalContext.isOpen = false;
+  const backdrop = document.getElementById("soft-lock-backdrop");
+  const modal = document.getElementById("soft-lock-modal");
+  if (backdrop) {
+    backdrop.classList.remove("is-open");
+    backdrop.setAttribute("aria-hidden", "true");
+  }
+  if (modal) {
+    modal.classList.remove("is-open");
+    modal.setAttribute("aria-hidden", "true");
+  }
+}
+
+function handleSoftLockReturnToOpenChapter() {
+  const targetNum = getChapterNumber(softLockModalContext.targetChapterId);
+  const prereqChapId = getChapterIdByNum(Math.max(1, targetNum - 1));
+  const metrics = getChapterMasteryMetrics(prereqChapId);
+  closeSoftLockModal();
+
+  if (isChapterUnlocked(prereqChapId) && metrics.isTheoryComplete && !metrics.isQuizPassed) {
+    switchDashboardView("view-practice");
+    switchPracticeMode("practice-pane-single");
+    applyQuizChapterFilter(prereqChapId);
+    showFriendlyBanner(
+      "📝 Hãy làm thêm trắc nghiệm Chương " + metrics.chapterNum + " (đạt ≥ 6.0đ) để mở khóa Chương " + targetNum + "!",
+      "info",
+      4500
+    );
+    return;
+  }
+
+  const openLessonId = getFirstUnlockedIncompleteLesson(prereqChapId);
+  if (openLessonId) {
+    selectLesson(openLessonId);
+    switchDashboardView("view-materials");
+  }
+}
+
+async function handleSoftLockBypassChapter() {
+  const chapId = softLockModalContext.targetChapterId;
+  const targetLessonId = softLockModalContext.targetLessonId;
+  const bypassCb = softLockModalContext.onBypassAction;
+
+  if (chapId && progressionState.bypassedChapters.indexOf(chapId) === -1) {
+    progressionState.bypassedChapters.push(chapId);
+  }
+  progressionState.initialized = true;
+  closeSoftLockModal();
+  await persistProgressionState();
+  refreshProgressionUI();
+
+  const chapNum = getChapterNumber(chapId);
+  if (typeof bypassCb === "function") {
+    bypassCb();
+  } else if (targetLessonId && LESSONS_DATA[targetLessonId]) {
+    selectLesson(targetLessonId);
+    switchDashboardView("view-materials");
+  }
+
+  showFriendlyBanner(
+    "🔓 Đã bỏ qua điều kiện và mở khóa học trước Chương " + chapNum + "!",
+    "success",
+    4500
+  );
+}
+
+function attemptOpenLesson(lessonId, options) {
+  const opts = options || {};
+  const keys = getLessonKeys();
+  const safeId = LESSONS_DATA[lessonId] ? lessonId : (keys[0] || "");
+  if (!safeId) return;
+
+  const executeOpen = function () {
+    if (opts.switchView) {
+      switchDashboardView("view-materials", { skipSlideRender: Boolean(opts.skipSlideRender) });
+    }
+    selectLesson(safeId, opts.selectOptions || {});
+    if (typeof opts.onAfterOpen === "function") {
+      opts.onAfterOpen(safeId);
+    }
+  };
+
+  if (isLessonUnlocked(safeId)) {
+    executeOpen();
+    return;
+  }
+
+  if (typeof opts.onBlocked === "function") {
+    opts.onBlocked();
+  }
+  openSoftLockModal(safeId, {
+    targetChapterId: resolveLessonChapterId(safeId, LESSONS_DATA[safeId]),
+    onBypassAction: executeOpen
+  });
+}
+
+/* ============================================================================
+   MODAL CHỌN XUẤT PHÁT ĐIỂM ĐẦU VÀO KIỂU CHESS.COM (CHẾ ĐỘ A & B)
+   ============================================================================ */
+
+function switchPlacementModalMode(mode) {
+  const nextMode = mode === "diagnostic" ? "diagnostic" : "quick";
+  placementModalState.mode = nextMode;
+
+  const quickTab = document.getElementById("placement-mode-tab-quick");
+  const diagTab = document.getElementById("placement-mode-tab-diagnostic");
+  const quickPanel = document.getElementById("placement-panel-quick");
+  const diagPanel = document.getElementById("placement-panel-diagnostic");
+
+  if (quickTab) {
+    quickTab.classList.toggle("is-active", nextMode === "quick");
+    quickTab.setAttribute("aria-selected", nextMode === "quick" ? "true" : "false");
+  }
+  if (diagTab) {
+    diagTab.classList.toggle("is-active", nextMode === "diagnostic");
+    diagTab.setAttribute("aria-selected", nextMode === "diagnostic" ? "true" : "false");
+  }
+  if (quickPanel) quickPanel.classList.toggle("is-active", nextMode === "quick");
+  if (diagPanel) diagPanel.classList.toggle("is-active", nextMode === "diagnostic");
+
+  if (nextMode === "diagnostic" && placementModalState.questions.length === 0) {
+    buildPlacementDiagnosticQuestions();
+  }
+}
+
+function buildPlacementDiagnosticQuestions() {
+  const byChap = { chuong_1: [], chuong_2: [], chuong_3: [] };
+  (ALL_QUIZ_QUESTIONS || []).forEach(function (q) {
+    const cid = extractChapterIdAutomatically(q);
+    if (byChap[cid]) byChap[cid].push(q);
+  });
+
+  const picked = []
+    .concat(shuffleArrayCopy(byChap.chuong_1).slice(0, 2))
+    .concat(shuffleArrayCopy(byChap.chuong_2).slice(0, 2))
+    .concat(shuffleArrayCopy(byChap.chuong_3).slice(0, 2));
+
+  placementModalState.questions = picked;
+  placementModalState.answers = {};
+  placementModalState.submitted = false;
+  placementModalState.result = null;
+
+  renderPlacementDiagnosticUI();
+}
+
+function updatePlacementDiagnosticProgress() {
+  const total = placementModalState.questions.length || 6;
+  const answered = placementModalState.questions.filter(function (q) {
+    return Boolean(placementModalState.answers[q.id]);
+  }).length;
+  const pill = document.getElementById("placement-diag-progress");
+  if (pill) {
+    pill.textContent = "Đã chọn: " + answered + " / " + total + " câu";
+  }
+}
+
+function renderPlacementDiagnosticUI() {
+  const listEl = document.getElementById("placement-diag-questions-list");
+  const resultEl = document.getElementById("placement-diag-result");
+  const hintEl = document.getElementById("placement-diag-hint");
+  const submitBtn = document.getElementById("placement-diag-submit-btn");
+
+  updatePlacementDiagnosticProgress();
+
+  if (resultEl) {
+    if (placementModalState.submitted && placementModalState.result) {
+      const r = placementModalState.result;
+      const levelTitle = r.level === "all"
+        ? "🎓 Mở khóa toàn bộ 3 Chương & Thi thử 45 phút"
+        : (r.level === "ch2"
+            ? "📘 Mở khóa Chương 1 & Chương 2 (Chương 3 khóa mềm)"
+            : "🌱 Xuất phát từ Chương 1 (Chương 2 & 3 khóa mềm)");
+      resultEl.innerHTML =
+        '<div class="placement-diag-result-top">' +
+          '<div>' +
+            '<div class="placement-diag-score-big">Kết quả chẩn đoán: ' + r.totalCorrect + ' / ' + r.totalQuestions + ' câu đúng</div>' +
+            '<div style="font-size:0.86rem;font-weight:700;color:var(--color-primary);margin-top:0.2rem;">' + levelTitle + '</div>' +
+          '</div>' +
+        '</div>' +
+        '<div class="placement-diag-breakdown">' +
+          '<span class="placement-diag-chip">Chương 1: ' + r.ch1Correct + '/2 câu</span>' +
+          '<span class="placement-diag-chip">Chương 2: ' + r.ch2Correct + '/2 câu</span>' +
+          '<span class="placement-diag-chip">Chương 3: ' + r.ch3Correct + '/2 câu</span>' +
+        '</div>' +
+        '<p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.5;">' + escapeHtml(r.reason) + '</p>' +
+        '<div class="placement-diag-result-actions">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-placement-finish-diag="1">🚀 Bắt đầu học theo lộ trình đã xếp</button>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-placement-retry-diag="1">↻ Làm lại bộ 6 câu mới</button>' +
+        '</div>';
+      resultEl.classList.add("is-visible");
+    } else {
+      resultEl.innerHTML = "";
+      resultEl.classList.remove("is-visible");
+    }
+  }
+
+  if (submitBtn) {
+    submitBtn.disabled = placementModalState.submitted || placementModalState.questions.length === 0;
+  }
+  if (hintEl && !placementModalState.submitted) {
+    hintEl.className = "placement-diag-hint";
+    hintEl.textContent = "Chọn đáp án cho đủ 6 câu (2 câu/chương) rồi bấm Nộp bài chẩn đoán.";
+  }
+
+  if (!listEl) return;
+  if (placementModalState.questions.length === 0) {
+    listEl.innerHTML = '<div class="quiz-empty-state-card">Đang tải ngân hàng câu hỏi chẩn đoán từ data.json...</div>';
+    return;
+  }
+
+  listEl.innerHTML = placementModalState.questions.map(function (q, idx) {
+    const chapNum = getChapterNumber(extractChapterIdAutomatically(q));
+    const chosen = placementModalState.answers[q.id] || "";
+    const optionsHtml = (q.options || []).map(function (opt) {
+      let cls = "placement-diag-opt-btn";
+      if (placementModalState.submitted) {
+        if (opt.key === q.correctAnswer) {
+          cls += " is-correct";
+        } else if (chosen === opt.key) {
+          cls += " is-wrong";
+        }
+      } else if (chosen === opt.key) {
+        cls += " is-selected";
+      }
+      const disabledAttr = placementModalState.submitted ? " disabled" : "";
+      return (
+        '<button type="button" class="' + cls + '" data-diag-q-id="' + escapeHtml(q.id) + '" data-diag-opt="' + escapeHtml(opt.key) + '"' + disabledAttr + '>' +
+          '<span class="placement-diag-opt-key">' + escapeHtml(opt.key) + '.</span>' +
+          '<span>' + escapeHtml(opt.text) + '</span>' +
+        '</button>'
+      );
+    }).join("");
+
+    return (
+      '<div class="placement-diag-question-card">' +
+        '<div class="placement-diag-q-header">' +
+          '<span class="academic-badge">Câu ' + (idx + 1) + ' • Chương ' + chapNum + '</span>' +
+          (q.topic ? '<span style="font-size:0.74rem;color:var(--text-muted);font-weight:600;">' + escapeHtml(q.topic) + '</span>' : '') +
+        '</div>' +
+        '<div class="placement-diag-q-text">' + escapeHtml(q.question) + '</div>' +
+        '<div class="placement-diag-options-grid">' + optionsHtml + '</div>' +
+      '</div>'
+    );
+  }).join("");
+}
+
+async function submitPlacementDiagnostic() {
+  if (placementModalState.submitted) return;
+  const questions = placementModalState.questions || [];
+  if (questions.length === 0) return;
+
+  const unansweredCount = questions.filter(function (q) {
+    return !placementModalState.answers[q.id];
+  }).length;
+
+  const hintEl = document.getElementById("placement-diag-hint");
+  if (unansweredCount > 0) {
+    if (hintEl) {
+      hintEl.className = "placement-diag-hint is-warning";
+      hintEl.textContent = "⚠ Bạn còn " + unansweredCount + " câu chưa chọn đáp án. Hãy hoàn thành đủ " + questions.length + " câu trước khi nộp!";
+    }
+    return;
+  }
+
+  let ch1Correct = 0;
+  let ch2Correct = 0;
+  let ch3Correct = 0;
+  questions.forEach(function (q) {
+    const isCorrect = placementModalState.answers[q.id] === q.correctAnswer;
+    if (!isCorrect) return;
+    const chapNum = getChapterNumber(extractChapterIdAutomatically(q));
+    if (chapNum === 1) ch1Correct += 1;
+    else if (chapNum === 2) ch2Correct += 1;
+    else ch3Correct += 1;
+  });
+
+  const totalCorrect = ch1Correct + ch2Correct + ch3Correct;
+  let level = "ch1";
+  let reason = "";
+
+  if (totalCorrect >= 5 && ch1Correct >= 1 && ch2Correct >= 1 && ch3Correct >= 1) {
+    level = "all";
+    reason = "Bạn đạt " + totalCorrect + "/6 câu và nắm vững đều cả 3 chương. Hệ thống đã mở khóa toàn bộ 3 Chương cùng Phòng thi thử 45 phút!";
+  } else if (ch1Correct >= 1) {
+    level = "ch2";
+    reason = "Bạn đã nắm nền tảng Chương 1 (" + ch1Correct + "/2 câu đúng) nhưng cần củng cố thêm ở Chương 2–3. Hệ thống mở khóa sẵn Chương 1 & Chương 2!";
+  } else {
+    level = "ch1";
+    reason = "Bạn nên bắt đầu chắc chắn từ Chương 1 (Nhập môn) để xây dựng nền tảng thế giới quan duy vật trước khi mở khóa Chương 2 & 3.";
+  }
+
+  placementModalState.submitted = true;
+  placementModalState.result = {
+    totalCorrect: totalCorrect,
+    totalQuestions: questions.length,
+    ch1Correct: ch1Correct,
+    ch2Correct: ch2Correct,
+    ch3Correct: ch3Correct,
+    level: level,
+    reason: reason
+  };
+
+  await applyPlacementSelection(level, { keepModalOpen: true, source: "diagnostic" });
+  renderPlacementDiagnosticUI();
+
+  if (hintEl) {
+    hintEl.className = "placement-diag-hint";
+    hintEl.textContent = "✓ Đã chấm điểm & tự động lưu lộ trình vào tài khoản của bạn.";
+  }
+}
+
+async function applyPlacementSelection(level, options) {
+  const opts = options || {};
+  const safeLevel = (level === "ch2" || level === "all") ? level : "ch1";
+  const maxChap = safeLevel === "all" ? 3 : (safeLevel === "ch2" ? 2 : 1);
+
+  progressionState = normalizeProgressionState({
+    initialized: true,
+    startingLevel: safeLevel,
+    unlockedMaxChapter: maxChap,
+    bypassedChapters: [],
+    updatedAt: new Date().toISOString()
+  });
+
+  await persistProgressionState();
+
+  const keys = getLessonKeys();
+  if (keys.length > 0) {
+    if (currentLessonId && !isLessonUnlocked(currentLessonId)) {
+      currentLessonId = getFirstUnlockedIncompleteLesson("chuong_1");
+      selectLesson(currentLessonId, { skipSaveReading: true });
+    } else if (!opts.silentToast && safeLevel === "ch2" && completedLessons.size === 0) {
+      const ch2First = keys.find(function (k) {
+        return resolveLessonChapterId(k, LESSONS_DATA[k]) === "chuong_2";
+      });
+      if (ch2First) {
+        currentLessonId = ch2First;
+        selectLesson(ch2First, { skipSaveReading: true });
+      }
+    }
+  }
+
+  refreshProgressionUI();
+
+  if (currentActiveViewId === "view-overview") {
+    triggerOverviewRoadmapAnimation();
+  }
+
+  if (!opts.keepModalOpen) {
+    closePlacementOnboardingModal({ skipDefaultInit: true });
+  }
+
+  if (!opts.silentToast && !opts.keepModalOpen) {
+    const labelMap = {
+      ch1: "🌱 Đã thiết lập xuất phát điểm từ Chương 1 (Chương 2 & 3 khóa mềm tuần tự).",
+      ch2: "📘 Đã mở khóa Chương 1 & Chương 2 (Chương 3 ở trạng thái khóa mềm).",
+      all: "🎓 Đã mở khóa toàn bộ cả 3 Chương và Phòng thi thử 45 phút!"
+    };
+    showFriendlyBanner(labelMap[safeLevel], "success", 4500);
+  }
+}
+
+function openPlacementOnboardingModal(options) {
+  const opts = options || {};
+  placementModalState.isOpen = true;
+  placementModalState.isFirstTime = Boolean(opts.isFirstTime);
+
+  refreshProgressionUI();
+  switchPlacementModalMode("quick");
+
+  const backdrop = document.getElementById("placement-onboarding-backdrop");
+  const modal = document.getElementById("placement-onboarding-modal");
+  if (backdrop) {
+    backdrop.classList.add("is-open");
+    backdrop.setAttribute("aria-hidden", "false");
+  }
+  if (modal) {
+    modal.classList.add("is-open");
+    modal.setAttribute("aria-hidden", "false");
+  }
+}
+
+function closePlacementOnboardingModal(options) {
+  const opts = options || {};
+  placementModalState.isOpen = false;
+  const backdrop = document.getElementById("placement-onboarding-backdrop");
+  const modal = document.getElementById("placement-onboarding-modal");
+  if (backdrop) {
+    backdrop.classList.remove("is-open");
+    backdrop.setAttribute("aria-hidden", "true");
+  }
+  if (modal) {
+    modal.classList.remove("is-open");
+    modal.setAttribute("aria-hidden", "true");
+  }
+
+  if (placementModalState.isFirstTime && !progressionState.initialized && !opts.skipDefaultInit) {
+    applyPlacementSelection("ch1", { keepModalOpen: true, silentToast: true });
+  }
+}
+
 function bindUIEventListeners() {
   // 1. Điều hướng 5 Tab trên Sidebar & Liên kết Logo về Tổng quan
   document.querySelectorAll(".sidebar-nav-item").forEach(function (btn) {
@@ -5807,9 +6863,8 @@ function bindUIEventListeners() {
       if (!activeStudentUser) return;
       studentProgressMap = await fetchStudentProgress(activeStudentUser.uid);
       hydrateCompletedLessonsFromProgress(studentProgressMap);
-      renderOverviewPathwayCards();
-      renderRoadmapChapters();
-      syncHorizontalLessonToolbar(currentLessonId);
+      await loadProgressionStateForUser(activeStudentUser.uid);
+      refreshProgressionUI();
       updateProgressCounters();
       renderLearningJourneyView();
       showFriendlyBanner("✓ Đã đồng bộ tiến độ lên đám mây thành công!", "info");
@@ -5821,6 +6876,12 @@ function bindUIEventListeners() {
   const quickOpenPracticeBtn = document.getElementById("overview-open-practice-btn");
   if (quickOpenMaterialsBtn) {
     quickOpenMaterialsBtn.addEventListener("click", function () {
+      const targetId = (currentLessonId && isLessonUnlocked(currentLessonId))
+        ? currentLessonId
+        : getFirstUnlockedIncompleteLesson();
+      if (targetId && targetId !== currentLessonId) {
+        selectLesson(targetId);
+      }
       switchDashboardView("view-materials");
     });
   }
@@ -5830,7 +6891,7 @@ function bindUIEventListeners() {
     });
   }
 
-  // 5. Thanh mạch tiến độ ngang, Lưới bài học "BẮT ĐẦU TỪ ĐÂY" & Lộ trình 3 Chương
+  // 5. Thanh mạch tiến độ ngang, Lưới bài học "BẮT ĐẦU TỪ ĐÂY" & Lộ trình 3 Chương (có kiểm tra Khóa mềm)
   const roadmapRailNodes = document.getElementById("overview-roadmap-nodes");
   if (roadmapRailNodes) {
     roadmapRailNodes.addEventListener("click", function (e) {
@@ -5838,8 +6899,7 @@ function bindUIEventListeners() {
       if (!nodeBtn) return;
       const targetLessonId = nodeBtn.getAttribute("data-roadmap-lesson");
       if (targetLessonId) {
-        selectLesson(targetLessonId);
-        switchDashboardView("view-materials");
+        attemptOpenLesson(targetLessonId, { switchView: true });
       }
     });
   }
@@ -5849,8 +6909,10 @@ function bindUIEventListeners() {
     pathwayGrid.addEventListener("click", function (e) {
       const card = e.target.closest("[data-pathway-lesson]");
       if (!card) return;
-      selectLesson(card.getAttribute("data-pathway-lesson"));
-      switchDashboardView("view-materials");
+      const targetLessonId = card.getAttribute("data-pathway-lesson");
+      if (targetLessonId) {
+        attemptOpenLesson(targetLessonId, { switchView: true });
+      }
     });
   }
 
@@ -5861,17 +6923,22 @@ function bindUIEventListeners() {
       if (!btn) return;
       const targetLesson = btn.getAttribute("data-lesson-target");
       if (targetLesson) {
-        selectLesson(targetLesson);
-        switchDashboardView("view-materials");
+        attemptOpenLesson(targetLesson, { switchView: true });
       }
     });
   }
 
-  // 6. Thanh điều hướng chuyên đề ngang ở Tab 2
+  // 6. Thanh điều hướng chuyên đề ngang ở Tab 2 (có kiểm tra Khóa mềm)
   const lessonSelectEl = document.getElementById("lesson-selector-dropdown");
   if (lessonSelectEl) {
     lessonSelectEl.addEventListener("change", function () {
-      selectLesson(lessonSelectEl.value);
+      const chosenLessonId = lessonSelectEl.value;
+      attemptOpenLesson(chosenLessonId, {
+        switchView: false,
+        onBlocked: function () {
+          lessonSelectEl.value = currentLessonId;
+        }
+      });
     });
   }
 
@@ -5880,7 +6947,9 @@ function bindUIEventListeners() {
     prevLessonBtn.addEventListener("click", function () {
       const keys = getLessonKeys();
       const idx = keys.indexOf(currentLessonId);
-      if (idx > 0) selectLesson(keys[idx - 1]);
+      if (idx > 0) {
+        attemptOpenLesson(keys[idx - 1], { switchView: false });
+      }
     });
   }
 
@@ -5889,7 +6958,9 @@ function bindUIEventListeners() {
     nextLessonBtn.addEventListener("click", function () {
       const keys = getLessonKeys();
       const idx = keys.indexOf(currentLessonId);
-      if (idx !== -1 && idx < keys.length - 1) selectLesson(keys[idx + 1]);
+      if (idx !== -1 && idx < keys.length - 1) {
+        attemptOpenLesson(keys[idx + 1], { switchView: false });
+      }
     });
   }
 
@@ -6690,6 +7761,12 @@ function bindUIEventListeners() {
       closeGlobalSearchDropdown();
       setMobileSidebarOpen(false);
       setMockBottomDrawerOpen(false);
+      if (softLockModalContext.isOpen) {
+        closeSoftLockModal();
+      }
+      if (placementModalState.isOpen) {
+        closePlacementOnboardingModal();
+      }
       if (socraticVivaState.isOpen) {
         closeSocraticVivaModal();
       }
@@ -6912,6 +7989,136 @@ function bindUIEventListeners() {
       showFriendlyBanner("Đã xóa các thẻ ghi nhớ AI tạo thêm.", "info", 3000);
     });
   }
+
+  // 14. Sự kiện Modal Onboarding Placement kiểu Chess.com, Khóa mềm & Celebration Banner
+  const overviewResetPlacementBtn = document.getElementById("overview-reset-placement-btn");
+  const roadmapResetPlacementBtn = document.getElementById("roadmap-reset-placement-btn");
+  if (overviewResetPlacementBtn) {
+    overviewResetPlacementBtn.addEventListener("click", function () {
+      openPlacementOnboardingModal({ isFirstTime: false });
+    });
+  }
+  if (roadmapResetPlacementBtn) {
+    roadmapResetPlacementBtn.addEventListener("click", function () {
+      openPlacementOnboardingModal({ isFirstTime: false });
+    });
+  }
+
+  const placementBackdrop = document.getElementById("placement-onboarding-backdrop");
+  const placementCloseBtn = document.getElementById("placement-modal-close-btn");
+  if (placementBackdrop) {
+    placementBackdrop.addEventListener("click", function () {
+      closePlacementOnboardingModal();
+    });
+  }
+  if (placementCloseBtn) {
+    placementCloseBtn.addEventListener("click", function () {
+      closePlacementOnboardingModal();
+    });
+  }
+
+  document.querySelectorAll(".placement-mode-tab-btn").forEach(function (tabBtn) {
+    tabBtn.addEventListener("click", function () {
+      switchPlacementModalMode(tabBtn.getAttribute("data-placement-mode"));
+    });
+  });
+
+  document.querySelectorAll(".placement-level-card").forEach(function (cardBtn) {
+    cardBtn.addEventListener("click", function () {
+      const level = cardBtn.getAttribute("data-placement-level") || "ch1";
+      applyPlacementSelection(level, { keepModalOpen: false, source: "quick" });
+    });
+  });
+
+  const switchToDiagBtn = document.getElementById("placement-switch-to-diag-btn");
+  const backToQuickBtn = document.getElementById("placement-back-to-quick-btn");
+  const diagReshuffleBtn = document.getElementById("placement-diag-reshuffle-btn");
+  const diagSubmitBtn = document.getElementById("placement-diag-submit-btn");
+  const diagQuestionsList = document.getElementById("placement-diag-questions-list");
+  const diagResultCard = document.getElementById("placement-diag-result");
+
+  if (switchToDiagBtn) {
+    switchToDiagBtn.addEventListener("click", function () {
+      switchPlacementModalMode("diagnostic");
+    });
+  }
+  if (backToQuickBtn) {
+    backToQuickBtn.addEventListener("click", function () {
+      switchPlacementModalMode("quick");
+    });
+  }
+  if (diagReshuffleBtn) {
+    diagReshuffleBtn.addEventListener("click", function () {
+      buildPlacementDiagnosticQuestions();
+    });
+  }
+  if (diagSubmitBtn) {
+    diagSubmitBtn.addEventListener("click", submitPlacementDiagnostic);
+  }
+  if (diagQuestionsList) {
+    diagQuestionsList.addEventListener("click", function (e) {
+      if (placementModalState.submitted) return;
+      const optBtn = e.target.closest("[data-diag-q-id][data-diag-opt]");
+      if (!optBtn) return;
+      const qId = optBtn.getAttribute("data-diag-q-id");
+      const optKey = optBtn.getAttribute("data-diag-opt");
+      if (!qId || !optKey) return;
+      placementModalState.answers[qId] = optKey;
+      renderPlacementDiagnosticUI();
+    });
+  }
+  if (diagResultCard) {
+    diagResultCard.addEventListener("click", function (e) {
+      if (e.target.closest("[data-placement-finish-diag]")) {
+        closePlacementOnboardingModal({ skipDefaultInit: true });
+        showFriendlyBanner("🚀 Lộ trình cá nhân hóa đã sẵn sàng! Chúc bạn học tập hiệu quả.", "success", 4000);
+        return;
+      }
+      if (e.target.closest("[data-placement-retry-diag]")) {
+        buildPlacementDiagnosticQuestions();
+      }
+    });
+  }
+
+  const softLockBackdrop = document.getElementById("soft-lock-backdrop");
+  const softLockCloseBtn = document.getElementById("soft-lock-close-btn");
+  const softLockReturnBtn = document.getElementById("soft-lock-return-btn");
+  const softLockBypassBtn = document.getElementById("soft-lock-bypass-btn");
+
+  if (softLockBackdrop) softLockBackdrop.addEventListener("click", closeSoftLockModal);
+  if (softLockCloseBtn) softLockCloseBtn.addEventListener("click", closeSoftLockModal);
+  if (softLockReturnBtn) softLockReturnBtn.addEventListener("click", handleSoftLockReturnToOpenChapter);
+  if (softLockBypassBtn) softLockBypassBtn.addEventListener("click", handleSoftLockBypassChapter);
+
+  const mockQuickUnlockBtn = document.getElementById("mock-exam-quick-unlock-btn");
+  if (mockQuickUnlockBtn) {
+    mockQuickUnlockBtn.addEventListener("click", async function () {
+      progressionState.initialized = true;
+      progressionState.unlockedMaxChapter = 3;
+      if (progressionState.startingLevel === "ch1") {
+        progressionState.startingLevel = "all";
+      }
+      await persistProgressionState();
+      refreshProgressionUI();
+      showFriendlyBanner("🔓 Đã mở khóa cả 3 chương! Bạn đã sẵn sàng thi thử tổng hợp 45 phút.", "success", 4500);
+    });
+  }
+
+  const celebrationGoBtn = document.getElementById("chapter-unlock-go-btn");
+  const celebrationCloseBtn = document.getElementById("chapter-unlock-close-btn");
+  if (celebrationGoBtn) {
+    celebrationGoBtn.addEventListener("click", function () {
+      const targetId = celebrationTargetLessonId;
+      closeChapterUnlockCelebration();
+      if (targetId && LESSONS_DATA[targetId]) {
+        selectLesson(targetId);
+        switchDashboardView("view-materials");
+      }
+    });
+  }
+  if (celebrationCloseBtn) {
+    celebrationCloseBtn.addEventListener("click", closeChapterUnlockCelebration);
+  }
 }
 
 /* ============================================================================
@@ -6944,11 +8151,13 @@ document.addEventListener("DOMContentLoaded", function () {
       loadMistakeQuestionIdsForUser(user.uid),
       loadLastReadingStateForUser(user.uid),
       loadStudyStreakForUser(user.uid),
-      loadStudentMajorForUser(user.uid)
+      loadStudentMajorForUser(user.uid),
+      loadProgressionStateForUser(user.uid)
     ]);
 
     studentProgressMap = progressData || {};
     hydrateCompletedLessonsFromProgress(studentProgressMap);
+    await reconcileProgressionAfterBootstrap(user.uid);
     rebuildFlashcardsDeck(false);
     loadMockExamHistoryFromFirestore();
     updateQuizFilterButtonsCount();
@@ -6968,6 +8177,7 @@ document.addEventListener("DOMContentLoaded", function () {
     renderResumeReadingBanner();
     renderLearningJourneyView();
     updateAiTutorContextBadge();
+    refreshProgressionUI();
 
     // Nếu sinh viên lỡ nhấn F5 khi đang thi thử dở, tự động khôi phục phiên thi từ sessionStorage
     tryRestoreMockExamFromSession(user.uid);

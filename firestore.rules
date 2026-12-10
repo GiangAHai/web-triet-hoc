@@ -54,7 +54,7 @@ service cloud.firestore {
           && request.resource.data.correctCount <= request.resource.data.totalQuestions;
       }
 
-      // 4. Bảo vệ dữ liệu học tập bổ trợ (mistakes, last_reading, streak, flashcards_state): users/{uid}/learning_data/{doc_id}
+      // 4. Bảo vệ dữ liệu học tập bổ trợ (mistakes, last_reading, streak, flashcards_state, progression): users/{uid}/learning_data/{doc_id}
       match /learning_data/{doc_id} {
         allow read: if isOwner(uid);
         allow create, update: if isOwner(uid)
@@ -76,6 +76,17 @@ service cloud.firestore {
             || (doc_id == 'flashcards_state'
               && request.resource.data.cardsStatus is map
               && request.resource.data.cardsStatus.size() <= 300)
+            || (doc_id == 'progression'
+              && request.resource.data.initialized is bool
+              && request.resource.data.startingLevel in ['ch1', 'ch2', 'all']
+              && request.resource.data.unlockedMaxChapter is number
+              && request.resource.data.unlockedMaxChapter >= 1
+              && request.resource.data.unlockedMaxChapter <= 3
+              && request.resource.data.bypassedChapters is list
+              && request.resource.data.bypassedChapters.size() <= 10
+              && (!('updatedAt' in request.resource.data)
+                || request.resource.data.updatedAt is string
+                || request.resource.data.updatedAt is timestamp))
           );
       }
 
