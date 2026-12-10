@@ -7,12 +7,13 @@
  *   2. Xác thực chữ ký RS256 của Firebase ID Token qua Google JWK (có bộ nhớ đệm Edge).
  *   3. Kiểm soát Origin/Referer, giới hạn độ dài input (<= 8,000 ký tự) & chống spam theo UID.
  *   4. Server-side Context Grounding từ ./textbook-knowledge.js (chống sửa đáp án qua DevTools).
- *   5. Phục vụ 5 chế độ AI tách biệt system_instruction & chống Prompt Injection:
- *      - mode: "chat"            -> Trợ giảng hỏi đáp bám sát chuyên đề & chuyên ngành
- *      - mode: "grade_essay"     -> Chấm tự luận đối chiếu Đáp án chuẩn server-side (JSON Schema)
- *      - mode: "explain_mistake" -> Bóc tách bẫy tư duy cho câu trắc nghiệm làm sai
- *      - mode: "socratic_viva"   -> Giám khảo vấn đáp ngược Socratic 3 vòng + chấm điểm tổng kết
- *      - mode: "adaptive_drill"  -> Sinh 5 câu biến thể hoặc 5 thẻ ghi nhớ theo hồ sơ lỗi sai
+ *   5. Phục vụ 6 chế độ AI tách biệt system_instruction & chống Prompt Injection:
+ *      - mode: "chat"              -> Trợ giảng hỏi đáp bám sát chuyên đề & chuyên ngành
+ *      - mode: "grade_essay"       -> Chấm tự luận đối chiếu Đáp án chuẩn server-side (JSON Schema)
+ *      - mode: "explain_mistake"   -> Bóc tách bẫy tư duy cho câu trắc nghiệm làm sai
+ *      - mode: "socratic_viva"     -> Giám khảo vấn đáp ngược Socratic 3 vòng + chấm điểm tổng kết
+ *      - mode: "adaptive_drill"    -> Sinh 5 câu biến thể hoặc 5 thẻ ghi nhớ theo hồ sơ lỗi sai
+ *      - mode: "diagnostic_report" -> Phân tích chuyên sâu năng lực đầu vào từ bài test 45 câu (JSON Schema)
  * ============================================================================
  */
 
@@ -986,6 +987,231 @@ function parseAdaptiveDrillJsonSafely(rawText, drillType) {
   }).filter(function (q) { return Boolean(q.question && q.options.A && q.options.B); });
 }
 
+/* ============================================================================
+   CHẾ ĐỘ 6: BÁO CÁO NHẬN XÉT & ĐÁNH GIÁ NĂNG LỰC TEST CHẨN ĐOÁN 45 CÂU
+   ============================================================================ */
+function buildDiagnosticReportGeminiPayload(body) {
+  const totalQuestions = Math.max(1, Math.min(60, Number(body.totalQuestions) || 45));
+  const totalCorrect = Math.max(0, Math.min(totalQuestions, Number(body.totalCorrect) || 0));
+  const rawScore10 = Number(body.score10);
+  const score10 = Number.isFinite(rawScore10)
+    ? Math.round(Math.max(0, Math.min(10, rawScore10)) * 10) / 10
+    : Math.round((totalCorrect / totalQuestions) * 100) / 10;
+
+  const chapRaw = body.chapterScores && typeof body.chapterScores === "object" ? body.chapterScores : {};
+  const ch1Correct = Math.max(0, Math.min(15, Number(chapRaw.chuong_1) || 0));
+  const ch2Correct = Math.max(0, Math.min(15, Number(chapRaw.chuong_2) || 0));
+  const ch3Correct = Math.max(0, Math.min(15, Number(chapRaw.chuong_3) || 0));
+  const recommendedLevel = (body.recommendedLevel === "all" || body.recommendedLevel === "ch2")
+    ? body.recommendedLevel
+    : "ch1";
+  const studentMajor = sanitizeStudentMajor(body.studentMajor);
+
+  const rawCorrectIds = Array.isArray(body.correctQuestionIds) ? body.correctQuestionIds : [];
+  const correctIds = Array.from(
+    new Set(
+      rawCorrectIds
+        .map(function (id) { return String(id || "").trim(); })
+        .filter(function (id) { return id && Object.prototype.hasOwnProperty.call(QUESTIONS_KNOWLEDGE, id); })
+    )
+  ).slice(0, 60);
+
+  const rawWrongItems = Array.isArray(body.wrongItems) ? body.wrongItems : [];
+  const seenWrongIds = new Set();
+  const wrongEntries = [];
+  for (let i = 0; i < rawWrongItems.length && wrongEntries.length < 60; i++) {
+    const item = rawWrongItems[i];
+    const qId = item && typeof item === "object" ? String(item.id || "").trim() : String(item || "").trim();
+    if (!qId || seenWrongIds.has(qId) || !Object.prototype.hasOwnProperty.call(QUESTIONS_KNOWLEDGE, qId)) {
+      continue;
+    }
+    seenWrongIds.add(qId);
+    const chosenAnswer = (item && typeof item === "object" && item.chosenAnswer)
+      ? String(item.chosenAnswer).trim().toUpperCase().slice(0, 1)
+      : "";
+    wrongEntries.push({
+      id: qId,
+      chosenAnswer: ["A", "B", "C", "D"].includes(chosenAnswer) ? chosenAnswer : "",
+      record: QUESTIONS_KNOWLEDGE[qId]
+    });
+  }
+
+  const masteredTopicCounts = new Map();
+  correctIds.forEach(function (qId) {
+    const rec = QUESTIONS_KNOWLEDGE[qId];
+    const key = (rec.chapterId || "chuong_1") + " • " + (rec.topic || "Chủ đề cốt lõi");
+    masteredTopicCounts.set(key, (masteredTopicCounts.get(key) || 0) + 1);
+  });
+
+  const masteredSummaryLines = Array.from(masteredTopicCounts.entries())
+    .sort(function (a, b) { return b[1] - a[1]; })
+    .slice(0, 18)
+    .map(function (entry) {
+      return "- " + entry[0] + " (đúng " + entry[1] + " câu)";
+    });
+
+  const wrongTopicCounts = new Map();
+  const wrongByChapter = { chuong_1: [], chuong_2: [], chuong_3: [] };
+  wrongEntries.forEach(function (entry) {
+    const rec = entry.record;
+    const chapId = rec.chapterId || "chuong_1";
+    const topicKey = chapId + " • " + (rec.topic || "Chủ đề trọng tâm");
+    wrongTopicCounts.set(topicKey, (wrongTopicCounts.get(topicKey) || 0) + 1);
+    if (wrongByChapter[chapId]) {
+      wrongByChapter[chapId].push(entry);
+    } else {
+      wrongByChapter.chuong_1.push(entry);
+    }
+  });
+
+  const balancedWrongSamples = [];
+  let roundIdx = 0;
+  while (balancedWrongSamples.length < 24) {
+    let addedInRound = false;
+    ["chuong_1", "chuong_2", "chuong_3"].forEach(function (cid) {
+      if (balancedWrongSamples.length < 24 && roundIdx < wrongByChapter[cid].length) {
+        balancedWrongSamples.push(wrongByChapter[cid][roundIdx]);
+        addedInRound = true;
+      }
+    });
+    if (!addedInRound) break;
+    roundIdx += 1;
+  }
+
+  const wrongTopicsSummaryLines = Array.from(wrongTopicCounts.entries())
+    .sort(function (a, b) { return b[1] - a[1]; })
+    .map(function (entry) {
+      return "- " + entry[0] + " (sai/bỏ trống " + entry[1] + " câu)";
+    });
+
+  const wrongDetailLines = balancedWrongSamples.map(function (entry, idx) {
+    const rec = entry.record;
+    const correctKey = String(rec.correctAnswer || "A").toUpperCase();
+    const chosenTxt = entry.chosenAnswer ? ("chọn " + entry.chosenAnswer) : "Bỏ trống";
+    const optExps = rec.optionExplanations && typeof rec.optionExplanations === "object"
+      ? rec.optionExplanations
+      : {};
+    const trapHint = entry.chosenAnswer && optExps[entry.chosenAnswer]
+      ? String(optExps[entry.chosenAnswer]).slice(0, 180)
+      : String(rec.generalExplanation || "").slice(0, 180);
+
+    return (
+      (idx + 1) + ". [" + (rec.chapterId || "") + " • " + (rec.topic || "") + "] " +
+      String(rec.question || "").slice(0, 170) + " | SV " + chosenTxt + " (Đúng: " + correctKey + ")" +
+      (trapHint ? " | Trọng tâm: " + trapHint : "")
+    );
+  });
+
+  const levelLabel = recommendedLevel === "all"
+    ? "all (Mở khóa toàn bộ 3 Chương & Thi thử 45 phút)"
+    : (recommendedLevel === "ch2"
+        ? "ch2 (Mở khóa Chương 1 & Chương 2; Chương 3 khóa mềm)"
+        : "ch1 (Xuất phát từ Chương 1; Chương 2 & 3 khóa mềm)");
+
+  const systemPrompt =
+    "Bạn là Chuyên gia Khảo thí & Giảng viên Triết học Mác - Lênin (PHI1001) chuẩn Giáo trình Bộ GD&ĐT (2021).\n" +
+    "Nhiệm vụ: Đọc kết quả Bài Test Chẩn đoán Đầu vào 45 câu (15 câu/chương) để viết Báo cáo Nhận xét & Đánh giá Năng lực bằng tiếng Việt học thuật rõ ràng, chuẩn xác, truyền cảm hứng.\n" +
+    "Quy tắc bắt buộc:\n" +
+    "- Chỉ dựa trên số liệu từng chương và danh sách chủ đề câu đúng / câu sai được cung cấp bên dưới (không tự bịa số liệu khác).\n" +
+    "- `rankTitle`: Danh hiệu xếp loại ngắn gọn, súc tích phù hợp mức điểm thực tế.\n" +
+    "- `overallEvaluation`: 3–4 câu nhận xét bức tranh tổng thể giữa 3 chương (Chương 1 Thế giới quan/Nhập môn, Chương 2 Phép biện chứng duy vật, Chương 3 Chủ nghĩa duy vật lịch sử) và giải thích lộ trình đề xuất.\n" +
+    "- `masteredStrengths`: Mảng 3–4 điểm mạnh cụ thể nêu rõ tên khái niệm/chủ đề mà sinh viên trả lời đúng vững.\n" +
+    "- `errorGapsAnalysis`: Mảng 3–5 lỗ hổng kiến thức trọng tâm rút trực tiếp từ các câu làm sai hoặc bỏ trống (chỉ rõ sinh viên nhầm lẫn giữa khái niệm, cặp phạm trù, quy luật nào; nếu đúng tuyệt đối 45/45 thì nêu điểm cần đào sâu nâng cao).\n" +
+    "- `actionableRoadmap`: Mảng đúng 3 bước hành động ôn tập ưu tiên trên nền tảng (từ lỗ hổng lớn nhất trở đi, gắn với 3 tab Học liệu / Phòng luyện tập Trắc nghiệm-Tự luận-Flashcards).\n" +
+    buildMajorDirective(studentMajor);
+
+  const userPrompt =
+    "KẾT QUẢ BÀI TEST CHẨN ĐOÁN ĐẦU VÀO:\n" +
+    "- Tổng điểm: " + score10.toFixed(1) + "/10 (" + totalCorrect + "/" + totalQuestions + " câu đúng)\n" +
+    "- Chương 1 (Nhập môn & Vấn đề cơ bản): " + ch1Correct + "/15 câu\n" +
+    "- Chương 2 (Chủ nghĩa duy vật biện chứng): " + ch2Correct + "/15 câu\n" +
+    "- Chương 3 (Chủ nghĩa duy vật lịch sử): " + ch3Correct + "/15 câu\n" +
+    "- Lộ trình đề xuất: " + levelLabel + "\n\n" +
+    "CHỦ ĐỀ TRẢ LỜI ĐÚNG NỔI BẬT:\n" +
+    (masteredSummaryLines.length > 0 ? masteredSummaryLines.join("\n") : "- Chưa có chủ đề trả lời đúng nổi bật.") + "\n\n" +
+    "THỐNG KÊ CHỦ ĐỀ LÀM SAI / BỎ TRỐNG:\n" +
+    (wrongTopicsSummaryLines.length > 0 ? wrongTopicsSummaryLines.join("\n") : "- Không có câu sai.") + "\n\n" +
+    (wrongDetailLines.length > 0
+      ? ("CHI TIẾT CÁC CÂU SAI / BỎ TRỐNG TIÊU BIỂU:\n" + wrongDetailLines.join("\n"))
+      : "Sinh viên trả lời đúng toàn bộ các câu hỏi.");
+
+  return {
+    system_instruction: {
+      parts: [{ text: systemPrompt }]
+    },
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: userPrompt }]
+      }
+    ],
+    generationConfig: {
+      temperature: 0.25,
+      maxOutputTokens: 2400,
+      responseMimeType: "application/json",
+      responseSchema: {
+        type: "OBJECT",
+        properties: {
+          rankTitle: {
+            type: "STRING",
+            description: "Danh hiệu xếp loại năng lực đầu vào ngắn gọn."
+          },
+          overallEvaluation: {
+            type: "STRING",
+            description: "Nhận xét tổng quan 3-4 câu về tương quan điểm số 3 chương."
+          },
+          masteredStrengths: {
+            type: "ARRAY",
+            items: { type: "STRING" },
+            description: "3-4 điểm mạnh cụ thể từ các chủ đề trả lời đúng nhiều."
+          },
+          errorGapsAnalysis: {
+            type: "ARRAY",
+            items: { type: "STRING" },
+            description: "3-5 lỗ hổng kiến thức trọng tâm rút trực tiếp từ câu sai/bỏ trống."
+          },
+          actionableRoadmap: {
+            type: "ARRAY",
+            items: { type: "STRING" },
+            description: "Đúng 3 bước hành động ôn tập ưu tiên trên web theo thứ tự lỗ hổng lớn nhất."
+          }
+        },
+        required: [
+          "rankTitle",
+          "overallEvaluation",
+          "masteredStrengths",
+          "errorGapsAnalysis",
+          "actionableRoadmap"
+        ]
+      }
+    }
+  };
+}
+
+function parseDiagnosticReportJsonSafely(rawText) {
+  const parsed = JSON.parse(stripMarkdownFences(rawText));
+  const cleanList = function (arr, maxItems) {
+    return (Array.isArray(arr) ? arr : [])
+      .map(function (item) { return String(item || "").trim(); })
+      .filter(Boolean)
+      .slice(0, maxItems);
+  };
+
+  const rankTitle = String((parsed && parsed.rankTitle) || "").trim();
+  const overallEvaluation = String((parsed && parsed.overallEvaluation) || "").trim();
+  if (!rankTitle || !overallEvaluation) {
+    throw new Error("AI chưa trả về đầy đủ báo cáo đánh giá năng lực.");
+  }
+
+  return {
+    rankTitle: rankTitle,
+    overallEvaluation: overallEvaluation,
+    masteredStrengths: cleanList(parsed && parsed.masteredStrengths, 4),
+    errorGapsAnalysis: cleanList(parsed && parsed.errorGapsAnalysis, 5),
+    actionableRoadmap: cleanList(parsed && parsed.actionableRoadmap, 3)
+  };
+}
+
 export async function onRequestOptions(context) {
   const { request } = context;
   if (!isAllowedOriginOrReferer(request)) {
@@ -1096,9 +1322,11 @@ export async function onRequestPost(context) {
       const builtDrill = buildAdaptiveDrillGeminiPayload(body);
       geminiPayload = builtDrill.geminiPayload;
       adaptiveDrillType = builtDrill.drillType;
+    } else if (mode === "diagnostic_report") {
+      geminiPayload = buildDiagnosticReportGeminiPayload(body);
     } else {
       return jsonResponse(
-        { error: "Chế độ AI không hợp lệ (chỉ hỗ trợ chat, grade_essay, explain_mistake, socratic_viva, adaptive_drill)." },
+        { error: "Chế độ AI không hợp lệ (chỉ hỗ trợ chat, grade_essay, explain_mistake, socratic_viva, adaptive_drill, diagnostic_report)." },
         400,
         corsHeaders
       );
@@ -1205,6 +1433,23 @@ export async function onRequestPost(context) {
       } catch (parseErr) {
         return jsonResponse(
           { error: "Dữ liệu luyện tập thích ứng từ AI chưa hợp lệ, vui lòng bấm tạo lại." },
+          502,
+          corsHeaders
+        );
+      }
+    }
+
+    if (mode === "diagnostic_report") {
+      try {
+        const diagnosticReport = parseDiagnosticReportJsonSafely(rawReplyText);
+        return jsonResponse(
+          { ok: true, mode: "diagnostic_report", report: diagnosticReport },
+          200,
+          corsHeaders
+        );
+      } catch (parseErr) {
+        return jsonResponse(
+          { error: "Báo cáo chẩn đoán từ AI chưa đúng định dạng JSON, hệ thống sẽ dùng phân tích dự phòng." },
           502,
           corsHeaders
         );

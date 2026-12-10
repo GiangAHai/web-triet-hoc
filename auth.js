@@ -40,19 +40,19 @@ export const CURRICULUM_CHAPTERS = [
     chapterId: "chuong_1",
     chapterNumber: "Chương 01",
     title: "Triết học và vai trò của triết học trong đời sống xã hội",
-    targetQuestions: 14
+    targetQuestions: 15
   },
   {
     chapterId: "chuong_2",
     chapterNumber: "Chương 02",
     title: "Chủ nghĩa duy vật biện chứng",
-    targetQuestions: 14
+    targetQuestions: 15
   },
   {
     chapterId: "chuong_3",
     chapterNumber: "Chương 03",
     title: "Chủ nghĩa duy vật lịch sử",
-    targetQuestions: 14
+    targetQuestions: 15
   }
 ];
 
@@ -562,9 +562,51 @@ export async function saveAiChatHistoryToFirestore(uid, lessonId, messages) {
 }
 
 /**
+ * Chuẩn hóa kết quả bài test chẩn đoán đầu vào 45 câu để lưu gọn trong Firestore & localStorage
+ * @param {Object} raw
+ * @returns {Object|null}
+ */
+function sanitizeDiagnosticResultPayload(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const totalQuestions = Math.max(1, Math.min(60, Number(raw.totalQuestions) || 45));
+  const totalCorrect = Math.max(0, Math.min(totalQuestions, Number(raw.totalCorrect) || 0));
+  const rawScore = Number(raw.score10);
+  const score10 = Number.isFinite(rawScore)
+    ? Math.round(Math.max(0, Math.min(10, rawScore)) * 10) / 10
+    : Math.round((totalCorrect / totalQuestions) * 100) / 10;
+
+  const allowedLevels = ["ch1", "ch2", "all"];
+  const recommendedLevel = allowedLevels.includes(raw.recommendedLevel) ? raw.recommendedLevel : "ch1";
+
+  const cleanStrArr = function (arr, limit) {
+    return (Array.isArray(arr) ? arr : [])
+      .map(function (item) { return String(item || "").trim().slice(0, 420); })
+      .filter(Boolean)
+      .slice(0, limit);
+  };
+
+  return {
+    score10: score10,
+    totalCorrect: totalCorrect,
+    totalQuestions: totalQuestions,
+    ch1Correct: Math.max(0, Math.min(15, Number(raw.ch1Correct) || 0)),
+    ch2Correct: Math.max(0, Math.min(15, Number(raw.ch2Correct) || 0)),
+    ch3Correct: Math.max(0, Math.min(15, Number(raw.ch3Correct) || 0)),
+    recommendedLevel: recommendedLevel,
+    elapsedSec: Math.max(0, Math.min(3600, Number(raw.elapsedSec) || 0)),
+    rankTitle: String(raw.rankTitle || "").trim().slice(0, 140),
+    overallEvaluation: String(raw.overallEvaluation || "").trim().slice(0, 1200),
+    masteredStrengths: cleanStrArr(raw.masteredStrengths, 4),
+    errorGapsAnalysis: cleanStrArr(raw.errorGapsAnalysis, 5),
+    actionableRoadmap: cleanStrArr(raw.actionableRoadmap, 3),
+    completedAt: typeof raw.completedAt === "string" ? raw.completedAt.slice(0, 60) : ""
+  };
+}
+
+/**
  * Chuẩn hóa cấu trúc dữ liệu tiến độ mở khóa lộ trình 3 Chương
  * @param {Object} raw
- * @returns {{ initialized: boolean, startingLevel: "ch1"|"ch2"|"all", unlockedMaxChapter: number, bypassedChapters: string[], updatedAt: string }}
+ * @returns {{ initialized: boolean, startingLevel: "ch1"|"ch2"|"all", unlockedMaxChapter: number, bypassedChapters: string[], updatedAt: string, diagnosticResult: Object|null }}
  */
 function normalizeProgressionPayload(raw) {
   const src = raw && typeof raw === "object" ? raw : {};
@@ -599,7 +641,8 @@ function normalizeProgressionPayload(raw) {
     startingLevel: startingLevel,
     unlockedMaxChapter: unlockedMaxChapter,
     bypassedChapters: bypassedChapters,
-    updatedAt: updatedAtStr
+    updatedAt: updatedAtStr,
+    diagnosticResult: sanitizeDiagnosticResultPayload(src.diagnosticResult)
   };
 }
 
@@ -607,7 +650,7 @@ function normalizeProgressionPayload(raw) {
  * 13. Tải trạng thái xuất phát điểm & mở khóa lộ trình từ Cloud Firestore:
  *     users/{uid}/learning_data/progression
  * @param {string} uid
- * @returns {Promise<{ initialized: boolean, startingLevel: string, unlockedMaxChapter: number, bypassedChapters: string[], updatedAt: string }|null>}
+ * @returns {Promise<{ initialized: boolean, startingLevel: string, unlockedMaxChapter: number, bypassedChapters: string[], updatedAt: string, diagnosticResult: Object|null }|null>}
  */
 export async function loadProgressionStateFromFirestore(uid) {
   if (!uid || !db) return null;
@@ -635,19 +678,19 @@ export async function saveProgressionStateToFirestore(uid, progressionData) {
     const normalized = normalizeProgressionPayload(progressionData);
     const safeUpdatedAt = normalized.updatedAt || new Date().toISOString();
     const ref = doc(db, "users", uid, "learning_data", "progression");
-    await setDoc(
-      ref,
-      {
-        uid: uid,
-        initialized: normalized.initialized,
-        startingLevel: normalized.startingLevel,
-        unlockedMaxChapter: normalized.unlockedMaxChapter,
-        bypassedChapters: normalized.bypassedChapters,
-        updatedAt: safeUpdatedAt,
-        updatedAtServer: serverTimestamp()
-      },
-      { merge: true }
-    );
+    const payload = {
+      uid: uid,
+      initialized: normalized.initialized,
+      startingLevel: normalized.startingLevel,
+      unlockedMaxChapter: normalized.unlockedMaxChapter,
+      bypassedChapters: normalized.bypassedChapters,
+      updatedAt: safeUpdatedAt,
+      updatedAtServer: serverTimestamp()
+    };
+    if (normalized.diagnosticResult) {
+      payload.diagnosticResult = normalized.diagnosticResult;
+    }
+    await setDoc(ref, payload, { merge: true });
     return true;
   } catch (err) {
     console.error("[Firestore Write Error] Không thể lưu trạng thái mở khóa lộ trình:", err);

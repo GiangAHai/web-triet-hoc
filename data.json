@@ -1663,6 +1663,117 @@
         "C": "SAI — Không phải lực lượng trực tiếp sản xuất vật chất cho xã hội.",
         "D": "SAI — Là quan điểm duy tâm tôn giáo."
       }
+    },
+    {
+      "id": "q43",
+      "chapterId": "chuong_1",
+      "chapterTitle": "Triết học và vai trò của triết học trong đời sống xã hội",
+      "chapter": "Chương 1: Triết học và vai trò của triết học trong đời sống xã hội",
+      "lessonId": "ch1-bai2",
+      "topic": "Đối tượng nghiên cứu của Triết học Mác - Lênin",
+      "difficulty": "Thông hiểu & Vận dụng",
+      "slidePdfPath": "./assets/slides/slide-triet-hoc.pdf",
+      "question": "Theo Giáo trình Triết học Mác - Lênin (Bộ GD&ĐT), đối tượng nghiên cứu của Triết học Mác - Lênin là gì?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Giải quyết mối quan hệ giữa vật chất và ý thức trên lập trường duy vật biện chứng và nghiên cứu những quy luật vận động, phát triển chung nhất của tự nhiên, xã hội và tư duy."
+        },
+        {
+          "key": "B",
+          "text": "Nghiên cứu toàn bộ các quy luật cụ thể của từng ngành khoa học tự nhiên và kỹ thuật với tư cách 'khoa học của mọi khoa học'."
+        },
+        {
+          "key": "C",
+          "text": "Chỉ nghiên cứu đời sống tâm lý cá nhân và các trạng thái cảm xúc chủ quan của con người."
+        },
+        {
+          "key": "D",
+          "text": "Nghiên cứu các quy luật kinh tế đặc thù của nền sản xuất hàng hóa tư bản chủ nghĩa."
+        }
+      ],
+      "correctAnswer": "A",
+      "generalExplanation": "Theo Giáo trình Triết học Mác - Lênin (Bộ GD&ĐT, 2021), Triết học Mác - Lênin phân định rạch ròi đối tượng của mình với các khoa học cụ thể: giải quyết mối quan hệ giữa vật chất và ý thức trên lập trường duy vật biện chứng và nghiên cứu những quy luật vận động, phát triển chung nhất của tự nhiên, xã hội và tư duy.",
+      "optionExplanations": {
+        "A": "ĐÚNG — Đây là đối tượng nghiên cứu khoa học đặc thù của Triết học Mác - Lênin, khắc phục quan niệm sai lầm coi triết học là 'khoa học của mọi khoa học'.",
+        "B": "SAI — Đây là quan niệm cổ điển/trước Mác coi triết học đứng trên hoặc thay thế các khoa học cụ thể.",
+        "C": "SAI — Đây là đối tượng chủ yếu của tâm lý học, không phải đối tượng chung nhất của triết học Mác - Lênin.",
+        "D": "SAI — Đây là đối tượng nghiên cứu của Kinh tế chính trị học Mác - Lênin."
+      }
+    },
+    {
+      "id": "q44",
+      "chapterId": "chuong_2",
+      "chapterTitle": "Chủ nghĩa duy vật biện chứng",
+      "chapter": "Chương 2: Chủ nghĩa duy vật biện chứng",
+      "lessonId": "ch2-bai2",
+      "topic": "Cặp phạm trù Bản chất và Hiện tượng",
+      "difficulty": "Thông hiểu & Vận dụng",
+      "slidePdfPath": "./assets/slides/slide-triet-hoc.pdf",
+      "question": "Theo phép biện chứng duy vật, nhận định nào sau đây phản ánh ĐÚNG mối quan hệ giữa Bản chất và Hiện tượng?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Bản chất và hiện tượng tách rời tuyệt đối nhau; hiện tượng không bao giờ phản ánh bản chất."
+        },
+        {
+          "key": "B",
+          "text": "Bản chất là cái tương đối ổn định, ẩn giấu bên trong và bộc lộ ra ngoài thông qua vô vàn hiện tượng phong phú, biến đổi nhanh hơn."
+        },
+        {
+          "key": "C",
+          "text": "Hiện tượng luôn trùng khít hoàn toàn với bản chất, nên nhận thức chỉ cần dừng lại ở vẻ bề ngoài."
+        },
+        {
+          "key": "D",
+          "text": "Bản chất biến đổi nhanh hơn hiện tượng và do cảm giác chủ quan của con người tùy ý gán cho sự vật."
+        }
+      ],
+      "correctAnswer": "B",
+      "generalExplanation": "Theo Giáo trình Triết học Mác - Lênin (Chương 2, Mục II), Bản chất và Hiện tượng thống nhất biện chứng nhưng mâu thuẫn nhau: bản chất ổn định hơn, sâu sắc hơn; hiện tượng phong phú hơn, biến đổi nhanh hơn và nhiều khi xuyên tạc bản chất (hiện tượng giả tạo), do đó nhận thức phải đi từ hiện tượng đến bản chất.",
+      "optionExplanations": {
+        "A": "SAI — Quan điểm siêu hình/bất khả tri tách rời tuyệt đối bản chất khỏi hiện tượng.",
+        "B": "ĐÚNG — Phản ánh đúng tính thống nhất biện chứng và sự khác biệt về độ ổn định giữa bản chất (bên trong) và hiện tượng (bộc lộ bên ngoài).",
+        "C": "SAI — Nếu hiện tượng và bản chất trùng khít hoàn toàn thì mọi khoa học đều trở nên thừa (như C. Mác đã chỉ ra).",
+        "D": "SAI — Hiện tượng biến đổi nhanh hơn bản chất, và bản chất mang tính khách quan chứ không do chủ quan gán ghép."
+      }
+    },
+    {
+      "id": "q45",
+      "chapterId": "chuong_3",
+      "chapterTitle": "Chủ nghĩa duy vật lịch sử",
+      "chapter": "Chương 3: Chủ nghĩa duy vật lịch sử",
+      "lessonId": "ch3-bai4",
+      "topic": "Tính độc lập tương đối của Ý thức xã hội (Vượt trước tồn tại xã hội)",
+      "difficulty": "Thông hiểu & Vận dụng",
+      "slidePdfPath": "./assets/slides/slide-triet-hoc.pdf",
+      "question": "Trong 5 biểu hiện tính độc lập tương đối của Ý thức xã hội, vì sao những tư tưởng khoa học tiên tiến có thể 'vượt trước' tồn tại xã hội?",
+      "options": [
+        {
+          "key": "A",
+          "text": "Vì ý thức xã hội hoàn toàn độc lập, thoát ly khỏi mọi điều kiện sinh hoạt vật chất của xã hội."
+        },
+        {
+          "key": "B",
+          "text": "Vì mọi hình thái ý thức xã hội đều tự động xuất hiện trước khi phương thức sản xuất vật chất hình thành."
+        },
+        {
+          "key": "C",
+          "text": "Vì tư tưởng khoa học tiên tiến phản ánh sâu sắc những mối liên hệ bản chất, quy luật vận động tất yếu của tồn tại xã hội nên dự báo đúng xu hướng phát triển tương lai."
+        },
+        {
+          "key": "D",
+          "text": "Vì ý thức xã hội có sức mạnh siêu nhiên tự sản sinh ra tồn tại xã hội."
+        }
+      ],
+      "correctAnswer": "C",
+      "generalExplanation": "Khi giải thích biểu hiện thứ hai của tính độc lập tương đối ('Ý thức xã hội có thể vượt trước tồn tại xã hội'), Triết học Mác - Lênin khẳng định sự vượt trước đó không hề thoát ly tồn tại xã hội mà chính vì tư tưởng khoa học nắm bắt được quy luật khách quan, tất yếu của chính tồn tại xã hội.",
+      "optionExplanations": {
+        "A": "SAI — Độc lập tương đối không đồng nghĩa với tách rời tuyệt đối khỏi tồn tại xã hội.",
+        "B": "SAI — Chỉ những tư tưởng khoa học tiên tiến mới có khả năng dự báo vượt trước, không phải mọi ý thức xã hội.",
+        "C": "ĐÚNG — Phản ánh đúng cơ sở duy vật lịch sử của khả năng dự báo khoa học vượt trước tồn tại xã hội.",
+        "D": "SAI — Quan điểm duy tâm lịch sử khi cho rằng ý thức tự sản sinh ra tồn tại xã hội."
+      }
     }
   ],
   "flashcards": [

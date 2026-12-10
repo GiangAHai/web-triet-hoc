@@ -563,7 +563,7 @@
               </div>
 
               <!-- ============================================================
-                   TAB 1: LUYỆN TẬP TRẮC NGHIỆM (42 CÂU THEO CHƯƠNG & CÂU SAI)
+                   TAB 1: LUYỆN TẬP TRẮC NGHIỆM (45 CÂU THEO CHƯƠNG & CÂU SAI)
                    ============================================================ -->
               <div id="practice-pane-single" class="practice-mode-pane is-active" role="tabpanel" aria-labelledby="mode-btn-single">
                 <div class="quiz-scoreboard-banner">
@@ -1098,7 +1098,7 @@
         🎯 Chế độ A: Chọn nhanh trình độ
       </button>
       <button type="button" class="placement-mode-tab-btn" id="placement-mode-tab-diagnostic" role="tab" aria-selected="false" data-placement-mode="diagnostic">
-        🧪 Chế độ B: Test chẩn đoán 6 câu (2 phút)
+        🧪 Chế độ B: Test chẩn đoán đầu vào 45 câu – 45 phút
       </button>
     </div>
 
@@ -1158,36 +1158,143 @@
 
         <button type="button" class="placement-diag-switch-banner" id="placement-switch-to-diag-btn">
           <div class="placement-diag-switch-text">
-            <strong>🧪 Chưa chắc mình đang ở đâu? Làm nhanh 6 câu trắc nghiệm chẩn đoán (2 câu/chương)</strong>
-            <span>Hệ thống rút ngẫu nhiên 6 câu từ ngân hàng chuẩn Bộ GD&amp;ĐT để chấm điểm và xếp lộ trình phù hợp nhất cho bạn.</span>
+            <strong>🧪 Chưa chắc mình đang ở đâu? Làm Bài Test Chẩn đoán Đầu vào 45 câu – 45 phút</strong>
+            <span>Bốc phân tầng 15 câu/chương từ ngân hàng chuẩn Bộ GD&amp;ĐT, chấm điểm tự động và nhận Báo cáo đánh giá năng lực chuyên sâu từ AI.</span>
           </div>
-          <span class="placement-diag-switch-cta">Làm bài 2 phút →</span>
+          <span class="placement-diag-switch-cta">Vào phòng thi toàn trang →</span>
         </button>
       </div>
 
-      <!-- CHẾ ĐỘ B: BÀI TEST CHẨN ĐOÁN NHANH 6 CÂU (2 CÂU/CHƯƠNG) -->
+      <!-- CHẾ ĐỘ B: PHÒNG TEST CHẨN ĐOÁN ĐẦU VÀO TOÀN TRANG WEB (45 CÂU – 45 PHÚT) -->
       <div class="placement-mode-panel" id="placement-panel-diagnostic" role="tabpanel" aria-labelledby="placement-mode-tab-diagnostic">
-        <div class="placement-diag-toolbar">
-          <button type="button" class="btn btn-secondary btn-sm" id="placement-back-to-quick-btn">
-            ← Quay lại chọn nhanh
-          </button>
-          <span class="placement-diag-progress-pill" id="placement-diag-progress">Đã chọn: 0 / 6 câu</span>
-          <button type="button" class="btn btn-secondary btn-sm" id="placement-diag-reshuffle-btn">
-            ↻ Đổi bộ 6 câu mới
-          </button>
+        <!-- Thanh Topbar toàn chiều ngang sticky -->
+        <div class="diag-fullpage-topbar">
+          <div class="diag-topbar-left">
+            <button type="button" class="btn btn-secondary btn-sm" id="placement-back-to-quick-btn">
+              ← Quay lại Chế độ A
+            </button>
+            <span class="diag-topbar-title">TEST CHẨN ĐOÁN ĐẦU VÀO • TRIẾT HỌC MÁC – LÊNIN (PHI1001)</span>
+          </div>
+
+          <div class="diag-topbar-center">
+            <div class="diag-timer-pill" id="placement-diag-timer" aria-live="polite">⏱️ 45:00</div>
+            <span class="diag-progress-counter" id="placement-diag-progress">Đã làm: 0/45 câu</span>
+            <span class="diag-flagged-counter">🚩 Xem lại: <strong id="placement-diag-flagged-count">0</strong></span>
+          </div>
+
+          <div class="diag-topbar-right">
+            <button type="button" class="btn btn-secondary btn-sm diag-mobile-palette-btn" id="placement-diag-open-drawer-btn">
+              📋 Bảng 45 câu
+            </button>
+            <button type="button" class="btn btn-primary btn-sm" id="placement-diag-submit-btn">
+              ✅ Nộp bài &amp; Đánh giá trình độ
+            </button>
+          </div>
         </div>
 
-        <div class="placement-diag-result-card" id="placement-diag-result" aria-live="polite"></div>
+        <!-- Màn hình đang làm bài Test 45 câu -->
+        <div id="placement-diag-exam-view" class="diag-exam-view">
+          <div class="diag-workspace-grid">
+            <div class="diag-questions-column">
+              <div class="diag-exam-hint-bar" id="placement-diag-hint">
+                Bài test gồm 45 câu bốc phân tầng đều 3 chương (15 câu/chương). Bấm <strong>🚩 Xem lại</strong> để đánh dấu câu phân vân; tiến độ nháp được tự động bảo lưu nếu tải lại trang.
+              </div>
+              <div class="placement-diag-questions-list" id="placement-diag-questions-list"></div>
+            </div>
 
-        <div class="placement-diag-questions-list" id="placement-diag-questions-list"></div>
+            <aside class="diag-palette-card" aria-label="Bảng điều hướng 45 câu hỏi">
+              <div class="diag-palette-header">
+                <div>
+                  <div class="diag-palette-title">Bảng điều hướng 45 câu</div>
+                  <div class="diag-palette-sub">Bấm ô số để cuộn tới câu hỏi</div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="placement-diag-reshuffle-btn" title="Tạo bộ đề mới">
+                  ↻ Trộn đề
+                </button>
+              </div>
+              <div class="diag-palette-groups" id="placement-diag-palette-body"></div>
+              <div class="diag-palette-legend">
+                <span><i class="diag-legend-swatch is-answered"></i> Đã làm</span>
+                <span><i class="diag-legend-swatch is-flagged"></i> Xem lại</span>
+                <span><i class="diag-legend-swatch"></i> Chưa làm</span>
+              </div>
+              <button type="button" class="btn btn-primary diag-palette-submit-btn" id="placement-diag-palette-submit-btn">
+                ✅ Nộp bài &amp; Đánh giá trình độ
+              </button>
+            </aside>
+          </div>
 
-        <div class="placement-diag-footer">
-          <span class="placement-diag-hint" id="placement-diag-hint">
-            Chọn đáp án cho đủ 6 câu (2 câu/chương) rồi bấm Nộp bài chẩn đoán.
-          </span>
-          <button type="button" class="btn btn-primary" id="placement-diag-submit-btn">
-            ✅ Nộp bài chẩn đoán
-          </button>
+          <!-- Bottom Drawer cho Mobile (< 960px) -->
+          <div class="diag-drawer-backdrop" id="placement-diag-drawer-backdrop" aria-hidden="true"></div>
+          <div class="diag-bottom-drawer" id="placement-diag-bottom-drawer" role="dialog" aria-label="Bảng điều hướng 45 câu trên di động">
+            <div class="mock-drawer-header">
+              <div>
+                <div style="font-size:0.92rem;font-weight:800;color:var(--color-primary);">Bảng điều hướng 45 câu</div>
+                <div style="font-size:0.75rem;color:var(--text-muted);">Chạm ô số để cuộn tới câu • Viền vàng: Đang cắm cờ</div>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm" id="placement-diag-close-drawer-btn">Đóng ✕</button>
+            </div>
+            <div class="diag-palette-groups" id="placement-diag-drawer-palette-body"></div>
+            <div class="diag-palette-legend" style="margin-top:0.75rem;">
+              <span><i class="diag-legend-swatch is-answered"></i> Đã làm</span>
+              <span><i class="diag-legend-swatch is-flagged"></i> Xem lại</span>
+              <span><i class="diag-legend-swatch"></i> Chưa làm</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Màn hình Báo cáo Nhận xét & Đánh giá Năng lực Toàn trang sau khi nộp bài -->
+        <div id="placement-diag-report-view" class="diag-report-view" style="display:none;">
+          <div class="diag-report-container">
+            <div class="diag-report-hero" id="placement-diag-result" aria-live="polite">
+              <div class="diag-report-hero-top">
+                <div>
+                  <span class="diag-report-rank-pill" id="diag-report-rank-title">Đang tổng hợp kết quả...</span>
+                  <div class="diag-report-score-big" id="diag-report-score-10">0.0 / 10</div>
+                  <div class="diag-report-meta" id="diag-report-meta">Đúng 0 / 45 câu • Thời gian: 0 phút 0 giây</div>
+                </div>
+                <div class="diag-report-level-box">
+                  <span class="diag-report-level-kicker">Lộ trình đề xuất</span>
+                  <div class="diag-report-recommended-badge" id="diag-report-recommended-badge">🌱 Bắt đầu từ Chương 1</div>
+                </div>
+              </div>
+              <div class="diag-report-chapters-grid" id="diag-report-chapters-bars"></div>
+            </div>
+
+            <div class="diag-report-confirm-bar">
+              <label class="diag-mistake-opt-label">
+                <input type="checkbox" id="diag-add-mistakes-checkbox" checked />
+                <span>
+                  Tự động thêm các câu làm sai (<strong id="diag-wrong-count-label">0</strong> câu) vào mục <strong>"Câu hay làm sai"</strong> để ôn lại
+                </span>
+              </label>
+              <div class="diag-report-confirm-actions">
+                <button type="button" class="btn btn-secondary" id="diag-retake-btn">
+                  ↻ Làm lại bài Test chẩn đoán
+                </button>
+                <button type="button" class="btn btn-primary" id="diag-confirm-roadmap-btn">
+                  🚀 Xác nhận lộ trình &amp; Bắt đầu học ngay
+                </button>
+              </div>
+            </div>
+
+            <div class="diag-ai-report-section" id="diag-ai-report-container" aria-live="polite"></div>
+
+            <section class="diag-review-section" aria-label="Xem lại chi tiết 45 câu làm bài">
+              <div class="diag-review-header">
+                <div>
+                  <h3 class="diag-review-heading">Xem lại chi tiết 45 câu làm bài &amp; Giải thích đáp án</h3>
+                  <p style="font-size:0.83rem;color:var(--text-secondary);">Đối chiếu đáp án bạn đã chọn với đáp án chuẩn Giáo trình Bộ GD&amp;ĐT.</p>
+                </div>
+                <div class="diag-review-filter-bar" id="diag-review-filter-bar">
+                  <button type="button" class="btn btn-primary btn-sm diag-review-filter-btn" data-diag-review-filter="all" id="diag-review-btn-all">Tất cả (45)</button>
+                  <button type="button" class="btn btn-secondary btn-sm diag-review-filter-btn" data-diag-review-filter="wrong" id="diag-review-btn-wrong">❌ Chỉ xem câu sai (0)</button>
+                  <button type="button" class="btn btn-secondary btn-sm diag-review-filter-btn" data-diag-review-filter="correct" id="diag-review-btn-correct">✅ Câu đúng (0)</button>
+                </div>
+              </div>
+              <div id="diag-review-list" class="placement-diag-questions-list"></div>
+            </section>
+          </div>
         </div>
       </div>
     </div>

@@ -200,12 +200,16 @@ let completedLessons = new Set();
 /* Trạng thái Onboarding Placement kiểu Chess.com & Lộ trình Khóa mềm 3 Chương */
 const PROGRESSION_STORAGE_KEY = "triethoc_progression_state";
 const PROGRESSION_SCOPED_PREFIX = "triethoc_progression_state_";
+const DIAGNOSTIC_DRAFT_STORAGE_KEY = "triethoc_diagnostic_draft";
+const DIAGNOSTIC_DURATION_SEC = 45 * 60;
+
 let progressionState = {
   initialized: false,
   startingLevel: "ch1",
   unlockedMaxChapter: 1,
   bypassedChapters: [],
-  updatedAt: ""
+  updatedAt: "",
+  diagnosticResult: null
 };
 
 let placementModalState = {
@@ -214,8 +218,18 @@ let placementModalState = {
   mode: "quick", // "quick" | "diagnostic"
   questions: [],
   answers: {},
+  flags: {},
+  isRunning: false,
   submitted: false,
-  result: null
+  startTimeMs: 0,
+  endTimeMs: 0,
+  remainingSec: DIAGNOSTIC_DURATION_SEC,
+  timerInterval: null,
+  activeIdx: 0,
+  reviewFilter: "all", // "all" | "wrong" | "correct"
+  result: null,
+  aiReport: null,
+  isAiLoading: false
 };
 
 let softLockModalContext = {
@@ -1729,6 +1743,9 @@ function updateQuizFilterButtonsCount() {
 }
 
 function resolveQuestionTargetLessonId(questionObj) {
+  if (questionObj && questionObj.lessonId && LESSONS_DATA[questionObj.lessonId]) {
+    return questionObj.lessonId;
+  }
   const chapId = extractChapterIdAutomatically(questionObj);
   const pool = normalizeSearchText(
     ((questionObj && questionObj.topic) || "") + " " + ((questionObj && questionObj.question) || "")
@@ -5916,7 +5933,10 @@ function normalizeProgressionState(raw) {
     startingLevel: startingLevel,
     unlockedMaxChapter: unlockedMaxChapter,
     bypassedChapters: bypassedChapters,
-    updatedAt: typeof src.updatedAt === "string" ? src.updatedAt : ""
+    updatedAt: typeof src.updatedAt === "string" ? src.updatedAt : "",
+    diagnosticResult: (src.diagnosticResult && typeof src.diagnosticResult === "object")
+      ? src.diagnosticResult
+      : null
   };
 }
 
@@ -6024,7 +6044,7 @@ function getChapterMasteryMetrics(chapterId) {
   const chapterQuestions = ALL_QUIZ_QUESTIONS.filter(function (q) {
     return extractChapterIdAutomatically(q) === chapId;
   });
-  const totalQ = chapterQuestions.length || 14;
+  const totalQ = chapterQuestions.length || 15;
   const liveCorrect = chapterQuestions.filter(function (q) {
     return quizAppState.checkedResults[q.id] && quizAppState.checkedResults[q.id].isCorrect;
   }).length;
@@ -6503,136 +6523,242 @@ function attemptOpenLesson(lessonId, options) {
 }
 
 /* ============================================================================
-   MODAL CHỌN XUẤT PHÁT ĐIỂM ĐẦU VÀO KIỂU CHESS.COM (CHẾ ĐỘ A & B)
+   MODAL CHỌN XUẤT PHÁT ĐIỂM ĐẦU VÀO KIỂU CHESS.COM (CHẾ ĐỘ A & CHẾ ĐỘ B TOÀN TRANG)
    ============================================================================ */
 
-function switchPlacementModalMode(mode) {
-  const nextMode = mode === "diagnostic" ? "diagnostic" : "quick";
-  placementModalState.mode = nextMode;
-
-  const quickTab = document.getElementById("placement-mode-tab-quick");
-  const diagTab = document.getElementById("placement-mode-tab-diagnostic");
-  const quickPanel = document.getElementById("placement-panel-quick");
-  const diagPanel = document.getElementById("placement-panel-diagnostic");
-
-  if (quickTab) {
-    quickTab.classList.toggle("is-active", nextMode === "quick");
-    quickTab.setAttribute("aria-selected", nextMode === "quick" ? "true" : "false");
-  }
-  if (diagTab) {
-    diagTab.classList.toggle("is-active", nextMode === "diagnostic");
-    diagTab.setAttribute("aria-selected", nextMode === "diagnostic" ? "true" : "false");
-  }
-  if (quickPanel) quickPanel.classList.toggle("is-active", nextMode === "quick");
-  if (diagPanel) diagPanel.classList.toggle("is-active", nextMode === "diagnostic");
-
-  if (nextMode === "diagnostic" && placementModalState.questions.length === 0) {
-    buildPlacementDiagnosticQuestions();
+function stopDiagnosticTimer() {
+  if (placementModalState.timerInterval !== null) {
+    clearInterval(placementModalState.timerInterval);
+    placementModalState.timerInterval = null;
   }
 }
 
-function buildPlacementDiagnosticQuestions() {
+function updateDiagnosticTimerUI() {
+  const timerEl = document.getElementById("placement-diag-timer");
+  if (!timerEl) return;
+  timerEl.textContent = "⏱️ " + formatSecondsMMSS(placementModalState.remainingSec);
+  timerEl.classList.toggle("is-urgent", placementModalState.isRunning && placementModalState.remainingSec <= 300);
+}
+
+function startDiagnosticCountdownTicker() {
+  stopDiagnosticTimer();
+  updateDiagnosticTimerUI();
+  placementModalState.timerInterval = setInterval(function () {
+    if (!placementModalState.isRunning) {
+      stopDiagnosticTimer();
+      return;
+    }
+    const secLeft = Math.max(0, Math.ceil((placementModalState.endTimeMs - Date.now()) / 1000));
+    placementModalState.remainingSec = secLeft;
+    updateDiagnosticTimerUI();
+
+    if (secLeft <= 0) {
+      stopDiagnosticTimer();
+      showFriendlyBanner("⏰ Hết thời gian 45 phút! Hệ thống tự động nộp bài Test chẩn đoán.", "warning", 5000);
+      submitPlacementDiagnostic(true);
+    }
+  }, 1000);
+}
+
+function persistDiagnosticDraftToSession() {
+  if (!placementModalState.isRunning || placementModalState.submitted) return;
+  const uid = activeStudentUser && activeStudentUser.uid ? activeStudentUser.uid : "";
+  try {
+    sessionStorage.setItem(
+      DIAGNOSTIC_DRAFT_STORAGE_KEY,
+      JSON.stringify({
+        uid: uid,
+        questionIds: (placementModalState.questions || []).map(function (q) { return q.id; }),
+        answers: placementModalState.answers || {},
+        flags: placementModalState.flags || {},
+        startTimeMs: placementModalState.startTimeMs,
+        endTimeMs: placementModalState.endTimeMs,
+        activeIdx: placementModalState.activeIdx || 0
+      })
+    );
+  } catch (err) {
+    console.error("[Diagnostic Draft] Không thể lưu nháp bài test vào sessionStorage:", err);
+  }
+}
+
+function clearDiagnosticDraftSession() {
+  try {
+    sessionStorage.removeItem(DIAGNOSTIC_DRAFT_STORAGE_KEY);
+  } catch (e) {}
+}
+
+function tryRestoreDiagnosticDraftFromSession(uid) {
+  if (!uid || !ALL_QUIZ_QUESTIONS || ALL_QUIZ_QUESTIONS.length === 0) return false;
+  try {
+    const raw = sessionStorage.getItem(DIAGNOSTIC_DRAFT_STORAGE_KEY);
+    if (!raw) return false;
+    const saved = JSON.parse(raw);
+    if (!saved || (saved.uid && saved.uid !== uid) || !Array.isArray(saved.questionIds) || !saved.endTimeMs) {
+      return false;
+    }
+
+    const remainSec = Math.floor((Number(saved.endTimeMs) - Date.now()) / 1000);
+    if (remainSec <= 2) {
+      clearDiagnosticDraftSession();
+      return false;
+    }
+
+    const byId = {};
+    ALL_QUIZ_QUESTIONS.forEach(function (q) { byId[q.id] = q; });
+    const restoredQuestions = saved.questionIds.map(function (id) { return byId[id]; }).filter(Boolean);
+    if (restoredQuestions.length === 0) return false;
+
+    placementModalState.questions = restoredQuestions;
+    placementModalState.answers = (saved.answers && typeof saved.answers === "object") ? saved.answers : {};
+    placementModalState.flags = (saved.flags && typeof saved.flags === "object") ? saved.flags : {};
+    placementModalState.startTimeMs = Number(saved.startTimeMs) || (Date.now() - 1000);
+    placementModalState.endTimeMs = Number(saved.endTimeMs);
+    placementModalState.remainingSec = remainSec;
+    placementModalState.activeIdx = Number(saved.activeIdx) || 0;
+    placementModalState.isRunning = true;
+    placementModalState.submitted = false;
+    placementModalState.result = null;
+    placementModalState.aiReport = null;
+
+    openPlacementOnboardingModal({ isFirstTime: !progressionState.initialized, initialMode: "diagnostic" });
+    showFriendlyBanner(
+      "⏱️ Đã khôi phục bài Test chẩn đoán 45 câu đang làm dở của bạn (còn " + formatSecondsMMSS(remainSec) + ")!",
+      "info",
+      4500
+    );
+    return true;
+  } catch (err) {
+    console.error("[Diagnostic Draft] Không thể khôi phục nháp bài test:", err);
+    return false;
+  }
+}
+
+function setDiagnosticDrawerOpen(isOpen) {
+  const backdrop = document.getElementById("placement-diag-drawer-backdrop");
+  const drawer = document.getElementById("placement-diag-bottom-drawer");
+  if (backdrop) {
+    backdrop.classList.toggle("is-open", Boolean(isOpen));
+    backdrop.setAttribute("aria-hidden", isOpen ? "false" : "true");
+  }
+  if (drawer) {
+    drawer.classList.toggle("is-open", Boolean(isOpen));
+  }
+}
+
+function buildStratifiedDiagnosticQuestions() {
   const byChap = { chuong_1: [], chuong_2: [], chuong_3: [] };
   (ALL_QUIZ_QUESTIONS || []).forEach(function (q) {
     const cid = extractChapterIdAutomatically(q);
     if (byChap[cid]) byChap[cid].push(q);
   });
 
-  const picked = []
-    .concat(shuffleArrayCopy(byChap.chuong_1).slice(0, 2))
-    .concat(shuffleArrayCopy(byChap.chuong_2).slice(0, 2))
-    .concat(shuffleArrayCopy(byChap.chuong_3).slice(0, 2));
-
-  placementModalState.questions = picked;
-  placementModalState.answers = {};
-  placementModalState.submitted = false;
-  placementModalState.result = null;
-
-  renderPlacementDiagnosticUI();
+  return []
+    .concat(shuffleArrayCopy(byChap.chuong_1).slice(0, 15))
+    .concat(shuffleArrayCopy(byChap.chuong_2).slice(0, 15))
+    .concat(shuffleArrayCopy(byChap.chuong_3).slice(0, 15));
 }
 
-function updatePlacementDiagnosticProgress() {
-  const total = placementModalState.questions.length || 6;
-  const answered = placementModalState.questions.filter(function (q) {
+function buildDiagnosticPaletteMarkup(questions) {
+  const groups = [
+    { label: "Chương 1 (Câu 1–15)", start: 0, end: 15 },
+    { label: "Chương 2 (Câu 16–30)", start: 15, end: 30 },
+    { label: "Chương 3 (Câu 31–45)", start: 30, end: questions.length }
+  ];
+
+  return groups.map(function (grp) {
+    const slice = questions.slice(grp.start, grp.end);
+    if (slice.length === 0) return "";
+    const cellsHtml = slice.map(function (q, localIdx) {
+      const idx = grp.start + localIdx;
+      const isAnswered = Boolean(placementModalState.answers[q.id]);
+      const isFlagged = Boolean(placementModalState.flags[q.id]);
+      const isActive = idx === placementModalState.activeIdx;
+      const cls = "diag-palette-cell" +
+        (isAnswered ? " is-answered" : "") +
+        (isFlagged ? " is-flagged" : "") +
+        (isActive ? " is-active" : "");
+      return '<button type="button" class="' + cls + '" data-diag-jump-idx="' + idx + '" title="Câu ' + (idx + 1) + '">' + (idx + 1) + '</button>';
+    }).join("");
+
+    return (
+      '<div class="diag-palette-group">' +
+        '<div class="diag-palette-group-title">' + grp.label + '</div>' +
+        '<div class="diag-palette-grid">' + cellsHtml + '</div>' +
+      '</div>'
+    );
+  }).join("");
+}
+
+function renderDiagnosticPalette() {
+  const questions = placementModalState.questions || [];
+  const total = questions.length || 45;
+  const answeredCount = questions.filter(function (q) {
     return Boolean(placementModalState.answers[q.id]);
   }).length;
-  const pill = document.getElementById("placement-diag-progress");
-  if (pill) {
-    pill.textContent = "Đã chọn: " + answered + " / " + total + " câu";
+  const flaggedCount = questions.filter(function (q) {
+    return Boolean(placementModalState.flags[q.id]);
+  }).length;
+
+  const progressEl = document.getElementById("placement-diag-progress");
+  if (progressEl) {
+    progressEl.textContent = "Đã làm: " + answeredCount + "/" + total + " câu";
   }
-}
-
-function renderPlacementDiagnosticUI() {
-  const listEl = document.getElementById("placement-diag-questions-list");
-  const resultEl = document.getElementById("placement-diag-result");
+  const flaggedEl = document.getElementById("placement-diag-flagged-count");
+  if (flaggedEl) {
+    flaggedEl.textContent = String(flaggedCount);
+  }
   const hintEl = document.getElementById("placement-diag-hint");
-  const submitBtn = document.getElementById("placement-diag-submit-btn");
-
-  updatePlacementDiagnosticProgress();
-
-  if (resultEl) {
-    if (placementModalState.submitted && placementModalState.result) {
-      const r = placementModalState.result;
-      const levelTitle = r.level === "all"
-        ? "🎓 Mở khóa toàn bộ 3 Chương & Thi thử 45 phút"
-        : (r.level === "ch2"
-            ? "📘 Mở khóa Chương 1 & Chương 2 (Chương 3 khóa mềm)"
-            : "🌱 Xuất phát từ Chương 1 (Chương 2 & 3 khóa mềm)");
-      resultEl.innerHTML =
-        '<div class="placement-diag-result-top">' +
-          '<div>' +
-            '<div class="placement-diag-score-big">Kết quả chẩn đoán: ' + r.totalCorrect + ' / ' + r.totalQuestions + ' câu đúng</div>' +
-            '<div style="font-size:0.86rem;font-weight:700;color:var(--color-primary);margin-top:0.2rem;">' + levelTitle + '</div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="placement-diag-breakdown">' +
-          '<span class="placement-diag-chip">Chương 1: ' + r.ch1Correct + '/2 câu</span>' +
-          '<span class="placement-diag-chip">Chương 2: ' + r.ch2Correct + '/2 câu</span>' +
-          '<span class="placement-diag-chip">Chương 3: ' + r.ch3Correct + '/2 câu</span>' +
-        '</div>' +
-        '<p style="font-size:0.82rem;color:var(--text-secondary);line-height:1.5;">' + escapeHtml(r.reason) + '</p>' +
-        '<div class="placement-diag-result-actions">' +
-          '<button type="button" class="btn btn-primary btn-sm" data-placement-finish-diag="1">🚀 Bắt đầu học theo lộ trình đã xếp</button>' +
-          '<button type="button" class="btn btn-secondary btn-sm" data-placement-retry-diag="1">↻ Làm lại bộ 6 câu mới</button>' +
-        '</div>';
-      resultEl.classList.add("is-visible");
+  if (hintEl && !placementModalState.submitted) {
+    if (answeredCount >= total) {
+      hintEl.className = "diag-exam-hint-bar";
+      hintEl.textContent = "✓ Bạn đã hoàn thành đủ " + total + "/" + total + " câu! Hãy kiểm tra lại các câu cắm cờ (nếu có) rồi bấm Nộp bài & Đánh giá trình độ.";
     } else {
-      resultEl.innerHTML = "";
-      resultEl.classList.remove("is-visible");
+      hintEl.className = "diag-exam-hint-bar";
+      hintEl.textContent = "Bài test gồm " + total + " câu bốc phân tầng đều 3 chương (15 câu/chương). Tiến độ nháp được tự động bảo lưu nếu tải lại trang.";
     }
   }
 
-  if (submitBtn) {
-    submitBtn.disabled = placementModalState.submitted || placementModalState.questions.length === 0;
-  }
-  if (hintEl && !placementModalState.submitted) {
-    hintEl.className = "placement-diag-hint";
-    hintEl.textContent = "Chọn đáp án cho đủ 6 câu (2 câu/chương) rồi bấm Nộp bài chẩn đoán.";
-  }
+  const markup = buildDiagnosticPaletteMarkup(questions);
+  const desktopBody = document.getElementById("placement-diag-palette-body");
+  const drawerBody = document.getElementById("placement-diag-drawer-palette-body");
+  if (desktopBody) desktopBody.innerHTML = markup;
+  if (drawerBody) drawerBody.innerHTML = markup;
+}
 
+function renderDiagnosticQuestions() {
+  const listEl = document.getElementById("placement-diag-questions-list");
   if (!listEl) return;
-  if (placementModalState.questions.length === 0) {
-    listEl.innerHTML = '<div class="quiz-empty-state-card">Đang tải ngân hàng câu hỏi chẩn đoán từ data.json...</div>';
+
+  const questions = placementModalState.questions || [];
+  if (questions.length === 0) {
+    listEl.innerHTML = '<div class="quiz-empty-state-card">Đang tải ngân hàng 45 câu hỏi chẩn đoán từ data.json...</div>';
+    renderDiagnosticPalette();
     return;
   }
 
-  listEl.innerHTML = placementModalState.questions.map(function (q, idx) {
+  const chapterDividerTitles = {
+    0: { title: "PHẦN 1: CHƯƠNG 1 — TRIẾT HỌC VÀ VAI TRÒ TRONG ĐỜI SỐNG XÃ HỘI", sub: "15 câu (Câu 1 – 15)" },
+    15: { title: "PHẦN 2: CHƯƠNG 2 — CHỦ NGHĨA DUY VẬT BIỆN CHỨNG", sub: "15 câu (Câu 16 – 30)" },
+    30: { title: "PHẦN 3: CHƯƠNG 3 — CHỦ NGHĨA DUY VẬT LỊCH SỬ", sub: "15 câu (Câu 31 – 45)" }
+  };
+
+  listEl.innerHTML = questions.map(function (q, idx) {
+    const dividerMeta = chapterDividerTitles[idx];
+    const dividerHtml = dividerMeta
+      ? '<div class="diag-chapter-divider"><span>' + dividerMeta.title + '</span><span>' + dividerMeta.sub + '</span></div>'
+      : "";
+
     const chapNum = getChapterNumber(extractChapterIdAutomatically(q));
     const chosen = placementModalState.answers[q.id] || "";
+    const isFlagged = Boolean(placementModalState.flags[q.id]);
+    const cardCls = "placement-diag-question-card" +
+      (chosen ? " is-answered" : "") +
+      (isFlagged ? " is-flagged" : "");
+
     const optionsHtml = (q.options || []).map(function (opt) {
-      let cls = "placement-diag-opt-btn";
-      if (placementModalState.submitted) {
-        if (opt.key === q.correctAnswer) {
-          cls += " is-correct";
-        } else if (chosen === opt.key) {
-          cls += " is-wrong";
-        }
-      } else if (chosen === opt.key) {
-        cls += " is-selected";
-      }
-      const disabledAttr = placementModalState.submitted ? " disabled" : "";
+      const optCls = "placement-diag-opt-btn" + (chosen === opt.key ? " is-selected" : "");
       return (
-        '<button type="button" class="' + cls + '" data-diag-q-id="' + escapeHtml(q.id) + '" data-diag-opt="' + escapeHtml(opt.key) + '"' + disabledAttr + '>' +
+        '<button type="button" class="' + optCls + '" data-diag-q-id="' + escapeHtml(q.id) + '" data-diag-q-idx="' + idx + '" data-diag-opt="' + escapeHtml(opt.key) + '">' +
           '<span class="placement-diag-opt-key">' + escapeHtml(opt.key) + '.</span>' +
           '<span>' + escapeHtml(opt.text) + '</span>' +
         '</button>'
@@ -6640,80 +6766,592 @@ function renderPlacementDiagnosticUI() {
     }).join("");
 
     return (
-      '<div class="placement-diag-question-card">' +
+      dividerHtml +
+      '<article class="' + cardCls + '" id="diag-q-card-' + idx + '">' +
         '<div class="placement-diag-q-header">' +
-          '<span class="academic-badge">Câu ' + (idx + 1) + ' • Chương ' + chapNum + '</span>' +
-          (q.topic ? '<span style="font-size:0.74rem;color:var(--text-muted);font-weight:600;">' + escapeHtml(q.topic) + '</span>' : '') +
+          '<div class="diag-q-header-left">' +
+            '<span class="academic-badge">Câu ' + (idx + 1) + ' / ' + questions.length + ' • Chương ' + chapNum + '</span>' +
+            (q.topic ? '<span style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">' + escapeHtml(q.topic) + '</span>' : '') +
+          '</div>' +
+          '<button type="button" class="diag-flag-btn' + (isFlagged ? " is-flagged" : "") + '" data-diag-flag-id="' + escapeHtml(q.id) + '" data-diag-flag-idx="' + idx + '">' +
+            (isFlagged ? "🚩 Đã cắm cờ" : "🚩 Xem lại") +
+          '</button>' +
         '</div>' +
         '<div class="placement-diag-q-text">' + escapeHtml(q.question) + '</div>' +
         '<div class="placement-diag-options-grid">' + optionsHtml + '</div>' +
-      '</div>'
+      '</article>'
+    );
+  }).join("");
+
+  renderDiagnosticPalette();
+}
+
+function showDiagnosticExamSubView() {
+  const examView = document.getElementById("placement-diag-exam-view");
+  const reportView = document.getElementById("placement-diag-report-view");
+  const topSubmitBtn = document.getElementById("placement-diag-submit-btn");
+  const mobileDrawerBtn = document.getElementById("placement-diag-open-drawer-btn");
+
+  if (examView) examView.style.display = "block";
+  if (reportView) reportView.style.display = "none";
+  if (topSubmitBtn) topSubmitBtn.style.display = "inline-flex";
+  if (mobileDrawerBtn) mobileDrawerBtn.style.display = "";
+}
+
+function showDiagnosticReportSubView() {
+  const examView = document.getElementById("placement-diag-exam-view");
+  const reportView = document.getElementById("placement-diag-report-view");
+  const topSubmitBtn = document.getElementById("placement-diag-submit-btn");
+  const mobileDrawerBtn = document.getElementById("placement-diag-open-drawer-btn");
+
+  if (examView) examView.style.display = "none";
+  if (reportView) reportView.style.display = "block";
+  if (topSubmitBtn) topSubmitBtn.style.display = "none";
+  if (mobileDrawerBtn) mobileDrawerBtn.style.display = "none";
+  setDiagnosticDrawerOpen(false);
+
+  const modal = document.getElementById("placement-onboarding-modal");
+  if (modal) modal.scrollTop = 0;
+}
+
+function buildPlacementDiagnosticQuestions() {
+  const picked = buildStratifiedDiagnosticQuestions();
+  placementModalState.questions = picked;
+  placementModalState.answers = {};
+  placementModalState.flags = {};
+  placementModalState.activeIdx = 0;
+  placementModalState.submitted = false;
+  placementModalState.isRunning = true;
+  placementModalState.reviewFilter = "all";
+  placementModalState.result = null;
+  placementModalState.aiReport = null;
+  placementModalState.isAiLoading = false;
+  placementModalState.startTimeMs = Date.now();
+  placementModalState.endTimeMs = placementModalState.startTimeMs + DIAGNOSTIC_DURATION_SEC * 1000;
+  placementModalState.remainingSec = DIAGNOSTIC_DURATION_SEC;
+
+  showDiagnosticExamSubView();
+  renderDiagnosticQuestions();
+  persistDiagnosticDraftToSession();
+  startDiagnosticCountdownTicker();
+
+  const modal = document.getElementById("placement-onboarding-modal");
+  if (modal) modal.scrollTop = 0;
+}
+
+function jumpToDiagnosticQuestion(idx) {
+  if (isNaN(idx) || idx < 0 || idx >= placementModalState.questions.length) return;
+  placementModalState.activeIdx = idx;
+  setDiagnosticDrawerOpen(false);
+  renderDiagnosticPalette();
+  persistDiagnosticDraftToSession();
+  const cardEl = document.getElementById("diag-q-card-" + idx);
+  if (cardEl) {
+    cardEl.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+
+function buildFallbackDiagnosticReport(summary) {
+  const ch1 = summary.ch1Correct;
+  const ch2 = summary.ch2Correct;
+  const ch3 = summary.ch3Correct;
+  const score10 = summary.score10;
+
+  let rankTitle = "🌱 Người mới khởi hành Triết học";
+  if (summary.recommendedLevel === "all") {
+    rankTitle = "🎓 Nền tảng Toàn diện 3 Chương";
+  } else if (summary.recommendedLevel === "ch2") {
+    rankTitle = "📘 Đã vững Nhập môn • Sẵn sàng Phép biện chứng";
+  } else if (score10 >= 5.0) {
+    rankTitle = "🧭 Nền tảng đang hình thành";
+  }
+
+  const levelDesc = summary.recommendedLevel === "all"
+    ? "Bạn đạt điều kiện mở khóa toàn bộ 3 Chương và Phòng thi thử 45 phút."
+    : (summary.recommendedLevel === "ch2"
+        ? "Bạn nắm chắc nền tảng Chương 1 nên được mở sẵn Chương 1 & Chương 2 (Chương 3 khóa mềm)."
+        : "Bạn nên củng cố chắc nền tảng Chương 1 trước khi mở khóa tuần tự sang Chương 2 & Chương 3.");
+
+  const overallEvaluation =
+    "Bạn hoàn thành bài test chẩn đoán với " + summary.totalCorrect + "/" + summary.totalQuestions +
+    " câu đúng (" + score10.toFixed(1) + "/10 điểm): Chương 1 đạt " + ch1 + "/15, Chương 2 đạt " + ch2 +
+    "/15 và Chương 3 đạt " + ch3 + "/15. " + levelDesc;
+
+  const topicCorrectMap = {};
+  const topicWrongMap = {};
+  (summary.items || []).forEach(function (entry) {
+    const q = entry.questionObj;
+    const topicLabel = "Chương " + getChapterNumber(extractChapterIdAutomatically(q)) + " (" + (q.topic || "Chủ đề trọng tâm") + ")";
+    if (entry.isCorrect) {
+      topicCorrectMap[topicLabel] = (topicCorrectMap[topicLabel] || 0) + 1;
+    } else {
+      topicWrongMap[topicLabel] = (topicWrongMap[topicLabel] || 0) + 1;
+    }
+  });
+
+  const masteredStrengths = Object.keys(topicCorrectMap)
+    .sort(function (a, b) { return topicCorrectMap[b] - topicCorrectMap[a]; })
+    .slice(0, 4)
+    .map(function (t) {
+      return "Nắm vững nội dung " + t + " (" + topicCorrectMap[t] + " câu đúng).";
+    });
+  if (masteredStrengths.length === 0) {
+    masteredStrengths.push("Đã tiếp cận đầy đủ cấu trúc 3 chương của học phần Triết học Mác - Lênin (PHI1001).");
+  }
+
+  const errorGapsAnalysis = Object.keys(topicWrongMap)
+    .sort(function (a, b) { return topicWrongMap[b] - topicWrongMap[a]; })
+    .slice(0, 5)
+    .map(function (t) {
+      return "Cần ôn kỹ lại " + t + " (" + topicWrongMap[t] + " câu sai hoặc bỏ trống).";
+    });
+  if (errorGapsAnalysis.length === 0) {
+    errorGapsAnalysis.push("Chưa ghi nhận lỗ hổng lý thuyết ở ngân hàng 45 câu cơ bản; hãy chuyển sang luyện tự luận 66 câu và Vấn đáp Socratic.");
+  }
+
+  const sortedChapters = [
+    { num: 1, correct: ch1, title: "Chương 1: Triết học & Vấn đề cơ bản" },
+    { num: 2, correct: ch2, title: "Chương 2: Chủ nghĩa duy vật biện chứng" },
+    { num: 3, correct: ch3, title: "Chương 3: Chủ nghĩa duy vật lịch sử" }
+  ].sort(function (a, b) { return a.correct - b.correct; });
+
+  const actionableRoadmap = [
+    "Ưu tiên số 1: Vào mục 2. Không gian học liệu đọc Tóm tắt lý thuyết & Slide của " + sortedChapters[0].title + " (đang đạt " + sortedChapters[0].correct + "/15 câu).",
+    "Ưu tiên số 2: Luyện lại toàn bộ câu làm sai trong Phòng luyện tập (mục Câu hay làm sai) và ôn Thẻ ghi nhớ Flashcards 3D cho " + sortedChapters[1].title + ".",
+    "Ưu tiên số 3: Thực hành Vấn đáp Socratic hoặc Tự luận 66 câu để vận dụng liên hệ thực tiễn và củng cố " + sortedChapters[2].title + "."
+  ];
+
+  return {
+    rankTitle: rankTitle,
+    overallEvaluation: overallEvaluation,
+    masteredStrengths: masteredStrengths,
+    errorGapsAnalysis: errorGapsAnalysis,
+    actionableRoadmap: actionableRoadmap,
+    isFallback: true
+  };
+}
+
+function renderDiagnosticAiReportBox() {
+  const boxEl = document.getElementById("diag-ai-report-container");
+  if (!boxEl) return;
+
+  if (placementModalState.isAiLoading) {
+    boxEl.innerHTML =
+      '<div class="diag-ai-loading-box">' +
+        '<span aria-hidden="true">🤖</span>' +
+        '<span>Gemini AI đang phân tích chi tiết các câu đúng &amp; câu sai trên 3 chương để lập báo cáo năng lực cho bạn...</span>' +
+      '</div>';
+    return;
+  }
+
+  const report = placementModalState.aiReport;
+  if (!report) {
+    boxEl.innerHTML = "";
+    return;
+  }
+
+  const sourceBadge = report.isFallback
+    ? '<span class="academic-badge">📊 Phân tích tự động theo Giáo trình</span>'
+    : '<span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">✨ Phân tích chuyên sâu từ Gemini AI</span>';
+
+  const toListItems = function (arr) {
+    return (Array.isArray(arr) ? arr : []).map(function (item) {
+      return "<li>" + escapeHtml(item) + "</li>";
+    }).join("");
+  };
+
+  boxEl.innerHTML =
+    '<div class="diag-ai-report-header">' +
+      '<h3 class="diag-ai-report-title">Báo cáo Nhận xét &amp; Đánh giá Năng lực Đầu vào</h3>' +
+      sourceBadge +
+    '</div>' +
+    '<div class="diag-ai-overall-box">' + escapeHtml(report.overallEvaluation) + '</div>' +
+    '<div class="diag-ai-cards-grid">' +
+      '<div class="diag-ai-card is-strengths">' +
+        '<div class="diag-ai-card-title">✅ Điểm mạnh đã nắm vững</div>' +
+        '<ul class="diag-ai-card-list">' + toListItems(report.masteredStrengths) + '</ul>' +
+      '</div>' +
+      '<div class="diag-ai-card is-gaps">' +
+        '<div class="diag-ai-card-title">⚠️ Lỗ hổng kiến thức trọng tâm</div>' +
+        '<ul class="diag-ai-card-list">' + toListItems(report.errorGapsAnalysis) + '</ul>' +
+      '</div>' +
+      '<div class="diag-ai-card is-roadmap">' +
+        '<div class="diag-ai-card-title">🎯 Lộ trình hành động ưu tiên</div>' +
+        '<ul class="diag-ai-card-list">' + toListItems(report.actionableRoadmap) + '</ul>' +
+      '</div>' +
+    '</div>';
+}
+
+function renderDiagnosticReviewList() {
+  const container = document.getElementById("diag-review-list");
+  if (!container || !placementModalState.result) return;
+
+  const items = placementModalState.result.items || [];
+  const totalCount = items.length;
+  const wrongCount = items.filter(function (it) { return !it.isCorrect; }).length;
+  const correctCount = totalCount - wrongCount;
+
+  const allBtn = document.getElementById("diag-review-btn-all");
+  const wrongBtn = document.getElementById("diag-review-btn-wrong");
+  const correctBtn = document.getElementById("diag-review-btn-correct");
+  if (allBtn) allBtn.textContent = "Tất cả (" + totalCount + ")";
+  if (wrongBtn) wrongBtn.textContent = "❌ Chỉ xem câu sai (" + wrongCount + ")";
+  if (correctBtn) correctBtn.textContent = "✅ Câu đúng (" + correctCount + ")";
+
+  document.querySelectorAll(".diag-review-filter-btn").forEach(function (btn) {
+    const isMatch = btn.getAttribute("data-diag-review-filter") === placementModalState.reviewFilter;
+    btn.className = isMatch
+      ? "btn btn-primary btn-sm diag-review-filter-btn"
+      : "btn btn-secondary btn-sm diag-review-filter-btn";
+  });
+
+  const filtered = items.filter(function (it) {
+    if (placementModalState.reviewFilter === "wrong") return !it.isCorrect;
+    if (placementModalState.reviewFilter === "correct") return it.isCorrect;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    container.innerHTML =
+      '<div class="quiz-empty-state-card">' +
+        (placementModalState.reviewFilter === "wrong"
+          ? "🎉 Tuyệt vời! Bạn không làm sai câu nào trong bài Test chẩn đoán!"
+          : "Không có câu hỏi nào khớp bộ lọc này.") +
+      '</div>';
+    return;
+  }
+
+  container.innerHTML = filtered.map(function (entry) {
+    const q = entry.questionObj;
+    const chapNum = getChapterNumber(extractChapterIdAutomatically(q));
+    const chosen = entry.chosenAnswer;
+    const optsHtml = (q.options || []).map(function (opt) {
+      let cls = "placement-diag-opt-btn";
+      if (opt.key === q.correctAnswer) {
+        cls += " is-correct";
+      } else if (chosen && opt.key === chosen) {
+        cls += " is-wrong";
+      }
+      return (
+        '<div class="' + cls + '">' +
+          '<span class="placement-diag-opt-key">' + escapeHtml(opt.key) + '.</span>' +
+          '<span>' + escapeHtml(opt.text) + '</span>' +
+        '</div>'
+      );
+    }).join("");
+
+    const statusBadge = entry.isCorrect
+      ? '<span class="academic-badge" style="background:#DCFCE7;color:#15803D;">✓ Đúng</span>'
+      : '<span class="academic-badge" style="background:#FEE2E2;color:#B91C1C;">' + (chosen ? ("✕ Sai (Chọn " + escapeHtml(chosen) + ")") : "✕ Bỏ trống") + '</span>';
+
+    const optExps = q.optionExplanations && typeof q.optionExplanations === "object" ? q.optionExplanations : {};
+    const chosenNote = (!entry.isCorrect && chosen && optExps[chosen])
+      ? ("<div><strong>Lý do dễ nhầm (" + escapeHtml(chosen) + "):</strong> " + escapeHtml(optExps[chosen]) + "</div>")
+      : "";
+    const explanationHtml =
+      '<div class="diag-review-explanation">' +
+        chosenNote +
+        '<div><strong>Đáp án đúng (' + escapeHtml(q.correctAnswer) + '):</strong> ' +
+        escapeHtml(q.generalExplanation || optExps[q.correctAnswer] || "") + '</div>' +
+      '</div>';
+
+    return (
+      '<article class="placement-diag-question-card diag-review-card ' + (entry.isCorrect ? "is-correct" : "is-wrong") + '">' +
+        '<div class="placement-diag-q-header">' +
+          '<div class="diag-q-header-left">' +
+            '<span class="academic-badge">Câu ' + (entry.index + 1) + ' • Chương ' + chapNum + '</span>' +
+            (q.topic ? '<span style="font-size:0.75rem;color:var(--text-muted);font-weight:600;">' + escapeHtml(q.topic) + '</span>' : '') +
+          '</div>' +
+          statusBadge +
+        '</div>' +
+        '<div class="placement-diag-q-text">' + escapeHtml(q.question) + '</div>' +
+        '<div class="placement-diag-options-grid">' + optsHtml + '</div>' +
+        explanationHtml +
+      '</article>'
     );
   }).join("");
 }
 
-async function submitPlacementDiagnostic() {
+function renderDiagnosticReportHero(summary) {
+  const heroEl = document.getElementById("placement-diag-result");
+  const rankEl = document.getElementById("diag-report-rank-title");
+  const scoreEl = document.getElementById("diag-report-score-10");
+  const metaEl = document.getElementById("diag-report-meta");
+  const badgeEl = document.getElementById("diag-report-recommended-badge");
+  const barsEl = document.getElementById("diag-report-chapters-bars");
+  const wrongLabelEl = document.getElementById("diag-wrong-count-label");
+  const mistakeCheckEl = document.getElementById("diag-add-mistakes-checkbox");
+
+  if (heroEl && summary) {
+    heroEl.setAttribute("data-recommended-level", summary.recommendedLevel || "ch1");
+  }
+
+  if (rankEl) {
+    rankEl.textContent = (placementModalState.aiReport && placementModalState.aiReport.rankTitle) ||
+      (summary.recommendedLevel === "all"
+        ? "🎓 Nền tảng Toàn diện 3 Chương"
+        : (summary.recommendedLevel === "ch2"
+            ? "📘 Đã nắm Chương 1 • Sẵn sàng Chương 2"
+            : "🌱 Khởi động từ Chương 1"));
+  }
+  if (scoreEl) scoreEl.textContent = summary.score10.toFixed(1) + " / 10";
+  if (metaEl) {
+    metaEl.textContent =
+      "Đúng " + summary.totalCorrect + " / " + summary.totalQuestions +
+      " câu • Thời gian làm bài: " + formatDurationVietnamese(summary.elapsedSec);
+  }
+
+  const levelBadgeMap = {
+    all: "🎓 Mở khóa toàn bộ 3 Chương & Thi thử 45 phút",
+    ch2: "📘 Mở khóa Chương 1 & Chương 2 (Chương 3 khóa mềm)",
+    ch1: "🌱 Xuất phát từ Chương 1 (Chương 2 & 3 khóa mềm)"
+  };
+  if (badgeEl) badgeEl.textContent = levelBadgeMap[summary.recommendedLevel] || levelBadgeMap.ch1;
+
+  if (barsEl) {
+    const chapCards = [
+      { label: "Chương 1 • Nhập môn", correct: summary.ch1Correct, total: 15 },
+      { label: "Chương 2 • Duy vật biện chứng", correct: summary.ch2Correct, total: 15 },
+      { label: "Chương 3 • Duy vật lịch sử", correct: summary.ch3Correct, total: 15 }
+    ];
+    barsEl.innerHTML = chapCards.map(function (c) {
+      const pct = Math.round((c.correct / c.total) * 100);
+      const fillCls = "diag-chap-bar-fill" + (pct >= 67 ? "" : (pct >= 45 ? " is-mid" : " is-low"));
+      return (
+        '<div class="diag-chap-bar-card">' +
+          '<div class="diag-chap-bar-head">' +
+            '<span>' + c.label + '</span>' +
+            '<span>' + c.correct + '/' + c.total + ' (' + pct + '%)</span>' +
+          '</div>' +
+          '<div class="diag-chap-bar-track"><div class="' + fillCls + '" style="width:' + pct + '%;"></div></div>' +
+        '</div>'
+      );
+    }).join("");
+  }
+
+  if (wrongLabelEl) wrongLabelEl.textContent = String(summary.wrongQuestionIds.length);
+  if (mistakeCheckEl) {
+    mistakeCheckEl.checked = summary.wrongQuestionIds.length > 0;
+    mistakeCheckEl.disabled = summary.wrongQuestionIds.length === 0;
+  }
+}
+
+async function fetchDiagnosticAiAnalysis(summary) {
+  placementModalState.isAiLoading = true;
+  renderDiagnosticAiReportBox();
+
+  try {
+    const res = await callServerlessAiEndpoint({
+      mode: "diagnostic_report",
+      totalQuestions: summary.totalQuestions,
+      totalCorrect: summary.totalCorrect,
+      score10: summary.score10,
+      recommendedLevel: summary.recommendedLevel,
+      studentMajor: activeStudentMajor,
+      chapterScores: {
+        chuong_1: summary.ch1Correct,
+        chuong_2: summary.ch2Correct,
+        chuong_3: summary.ch3Correct
+      },
+      correctQuestionIds: summary.correctQuestionIds,
+      wrongItems: summary.wrongItems
+    });
+
+    if (res && res.report && res.report.rankTitle) {
+      placementModalState.aiReport = Object.assign({ isFallback: false }, res.report);
+    } else {
+      placementModalState.aiReport = buildFallbackDiagnosticReport(summary);
+    }
+  } catch (err) {
+    console.warn("[Diagnostic AI Report] Chuyển sang phân tích dự phòng:", err && err.message ? err.message : err);
+    placementModalState.aiReport = buildFallbackDiagnosticReport(summary);
+  } finally {
+    placementModalState.isAiLoading = false;
+    renderDiagnosticReportHero(summary);
+    renderDiagnosticAiReportBox();
+  }
+}
+
+async function submitPlacementDiagnostic(isAutoTimeout) {
   if (placementModalState.submitted) return;
   const questions = placementModalState.questions || [];
   if (questions.length === 0) return;
 
-  const unansweredCount = questions.filter(function (q) {
-    return !placementModalState.answers[q.id];
+  const answeredCount = questions.filter(function (q) {
+    return Boolean(placementModalState.answers[q.id]);
   }).length;
+  const unansweredCount = questions.length - answeredCount;
 
-  const hintEl = document.getElementById("placement-diag-hint");
-  if (unansweredCount > 0) {
-    if (hintEl) {
-      hintEl.className = "placement-diag-hint is-warning";
-      hintEl.textContent = "⚠ Bạn còn " + unansweredCount + " câu chưa chọn đáp án. Hãy hoàn thành đủ " + questions.length + " câu trước khi nộp!";
-    }
-    return;
+  if (!isAutoTimeout && unansweredCount > 0) {
+    const confirmSubmit = window.confirm(
+      "Bạn mới làm " + answeredCount + "/" + questions.length + " câu (còn " + unansweredCount +
+      " câu chưa chọn). Bạn có chắc chắn muốn nộp bài để chấm điểm & đánh giá trình độ ngay bây giờ?"
+    );
+    if (!confirmSubmit) return;
   }
+
+  stopDiagnosticTimer();
+  placementModalState.isRunning = false;
+  placementModalState.submitted = true;
+  clearDiagnosticDraftSession();
+
+  const elapsedSec = Math.max(
+    1,
+    Math.min(DIAGNOSTIC_DURATION_SEC, Math.round((Date.now() - (placementModalState.startTimeMs || Date.now())) / 1000))
+  );
 
   let ch1Correct = 0;
   let ch2Correct = 0;
   let ch3Correct = 0;
-  questions.forEach(function (q) {
-    const isCorrect = placementModalState.answers[q.id] === q.correctAnswer;
-    if (!isCorrect) return;
+  const correctQuestionIds = [];
+  const wrongQuestionIds = [];
+  const wrongItems = [];
+  const items = [];
+
+  questions.forEach(function (q, idx) {
+    const chosen = placementModalState.answers[q.id] || "";
+    const isCorrect = Boolean(chosen && chosen === q.correctAnswer);
     const chapNum = getChapterNumber(extractChapterIdAutomatically(q));
-    if (chapNum === 1) ch1Correct += 1;
-    else if (chapNum === 2) ch2Correct += 1;
-    else ch3Correct += 1;
+    if (isCorrect) {
+      if (chapNum === 1) ch1Correct += 1;
+      else if (chapNum === 2) ch2Correct += 1;
+      else ch3Correct += 1;
+      correctQuestionIds.push(q.id);
+    } else {
+      wrongQuestionIds.push(q.id);
+      wrongItems.push({ id: q.id, chosenAnswer: chosen });
+    }
+    items.push({
+      index: idx,
+      questionObj: q,
+      chosenAnswer: chosen,
+      isCorrect: isCorrect
+    });
   });
 
   const totalCorrect = ch1Correct + ch2Correct + ch3Correct;
-  let level = "ch1";
-  let reason = "";
+  const totalQuestions = questions.length;
+  const score10 = Math.round((totalCorrect / totalQuestions) * 100) / 10;
 
-  if (totalCorrect >= 5 && ch1Correct >= 1 && ch2Correct >= 1 && ch3Correct >= 1) {
-    level = "all";
-    reason = "Bạn đạt " + totalCorrect + "/6 câu và nắm vững đều cả 3 chương. Hệ thống đã mở khóa toàn bộ 3 Chương cùng Phòng thi thử 45 phút!";
-  } else if (ch1Correct >= 1) {
-    level = "ch2";
-    reason = "Bạn đã nắm nền tảng Chương 1 (" + ch1Correct + "/2 câu đúng) nhưng cần củng cố thêm ở Chương 2–3. Hệ thống mở khóa sẵn Chương 1 & Chương 2!";
-  } else {
-    level = "ch1";
-    reason = "Bạn nên bắt đầu chắc chắn từ Chương 1 (Nhập môn) để xây dựng nền tảng thế giới quan duy vật trước khi mở khóa Chương 2 & 3.";
+  let recommendedLevel = "ch1";
+  if (totalCorrect >= 36 && ch1Correct >= 10 && ch2Correct >= 10 && ch3Correct >= 10) {
+    recommendedLevel = "all";
+  } else if (ch1Correct >= 10) {
+    recommendedLevel = "ch2";
   }
 
-  placementModalState.submitted = true;
-  placementModalState.result = {
+  const summary = {
+    totalQuestions: totalQuestions,
     totalCorrect: totalCorrect,
-    totalQuestions: questions.length,
+    score10: score10,
     ch1Correct: ch1Correct,
     ch2Correct: ch2Correct,
     ch3Correct: ch3Correct,
-    level: level,
-    reason: reason
+    recommendedLevel: recommendedLevel,
+    elapsedSec: elapsedSec,
+    correctQuestionIds: correctQuestionIds,
+    wrongQuestionIds: wrongQuestionIds,
+    wrongItems: wrongItems,
+    items: items
   };
 
-  await applyPlacementSelection(level, { keepModalOpen: true, source: "diagnostic" });
-  renderPlacementDiagnosticUI();
+  placementModalState.result = summary;
+  placementModalState.aiReport = null;
+  placementModalState.reviewFilter = "all";
 
-  if (hintEl) {
-    hintEl.className = "placement-diag-hint";
-    hintEl.textContent = "✓ Đã chấm điểm & tự động lưu lộ trình vào tài khoản của bạn.";
+  showDiagnosticReportSubView();
+  renderDiagnosticReportHero(summary);
+  renderDiagnosticReviewList();
+  await fetchDiagnosticAiAnalysis(summary);
+}
+
+async function confirmDiagnosticRoadmap() {
+  const result = placementModalState.result;
+  if (!result) return;
+
+  const addMistakesCheckbox = document.getElementById("diag-add-mistakes-checkbox");
+  if (addMistakesCheckbox && addMistakesCheckbox.checked && result.wrongQuestionIds.length > 0) {
+    await recordMistakeQuestionIds(result.wrongQuestionIds);
+  }
+
+  const report = placementModalState.aiReport || buildFallbackDiagnosticReport(result);
+  const diagnosticPayload = {
+    score10: result.score10,
+    totalCorrect: result.totalCorrect,
+    totalQuestions: result.totalQuestions,
+    ch1Correct: result.ch1Correct,
+    ch2Correct: result.ch2Correct,
+    ch3Correct: result.ch3Correct,
+    recommendedLevel: result.recommendedLevel,
+    elapsedSec: result.elapsedSec,
+    rankTitle: report.rankTitle || "",
+    overallEvaluation: report.overallEvaluation || "",
+    masteredStrengths: report.masteredStrengths || [],
+    errorGapsAnalysis: report.errorGapsAnalysis || [],
+    actionableRoadmap: report.actionableRoadmap || [],
+    completedAt: new Date().toISOString()
+  };
+
+  await applyPlacementSelection(result.recommendedLevel, {
+    keepModalOpen: false,
+    source: "diagnostic",
+    diagnosticResult: diagnosticPayload
+  });
+  await recordStudyActivityForStreak("quiz", result.totalQuestions);
+}
+
+function switchPlacementModalMode(mode) {
+  const nextMode = mode === "diagnostic" ? "diagnostic" : "quick";
+  if (nextMode === "quick" && placementModalState.mode === "diagnostic" && placementModalState.isRunning && !placementModalState.submitted) {
+    const answeredCount = placementModalState.questions.filter(function (q) {
+      return Boolean(placementModalState.answers[q.id]);
+    }).length;
+    if (answeredCount > 0) {
+      const ok = window.confirm("Bạn đang làm dở " + answeredCount + " câu trong bài Test chẩn đoán. Quay lại Chế độ A sẽ tạm dừng đồng hồ?");
+      if (!ok) return;
+    }
+    stopDiagnosticTimer();
+  }
+
+  placementModalState.mode = nextMode;
+
+  const modal = document.getElementById("placement-onboarding-modal");
+  const backdrop = document.getElementById("placement-onboarding-backdrop");
+  const quickTab = document.getElementById("placement-mode-tab-quick");
+  const diagTab = document.getElementById("placement-mode-tab-diagnostic");
+  const quickPanel = document.getElementById("placement-panel-quick");
+  const diagPanel = document.getElementById("placement-panel-diagnostic");
+
+  const isFullpage = nextMode === "diagnostic";
+  if (modal) modal.classList.toggle("is-fullpage-workspace", isFullpage);
+  if (backdrop) backdrop.classList.toggle("is-hidden-for-fullpage", isFullpage);
+
+  if (quickTab) {
+    quickTab.classList.toggle("is-active", !isFullpage);
+    quickTab.setAttribute("aria-selected", !isFullpage ? "true" : "false");
+  }
+  if (diagTab) {
+    diagTab.classList.toggle("is-active", isFullpage);
+    diagTab.setAttribute("aria-selected", isFullpage ? "true" : "false");
+  }
+  if (quickPanel) quickPanel.classList.toggle("is-active", !isFullpage);
+  if (diagPanel) diagPanel.classList.toggle("is-active", isFullpage);
+
+  if (isFullpage) {
+    if (placementModalState.submitted && placementModalState.result) {
+      showDiagnosticReportSubView();
+      renderDiagnosticReportHero(placementModalState.result);
+      renderDiagnosticAiReportBox();
+      renderDiagnosticReviewList();
+    } else if (placementModalState.isRunning && placementModalState.questions.length > 0) {
+      const remainSec = Math.max(0, Math.ceil((placementModalState.endTimeMs - Date.now()) / 1000));
+      placementModalState.remainingSec = remainSec;
+      showDiagnosticExamSubView();
+      renderDiagnosticQuestions();
+      startDiagnosticCountdownTicker();
+    } else {
+      buildPlacementDiagnosticQuestions();
+    }
   }
 }
 
@@ -6722,12 +7360,23 @@ async function applyPlacementSelection(level, options) {
   const safeLevel = (level === "ch2" || level === "all") ? level : "ch1";
   const maxChap = safeLevel === "all" ? 3 : (safeLevel === "ch2" ? 2 : 1);
 
+  if (opts.source === "quick") {
+    stopDiagnosticTimer();
+    placementModalState.isRunning = false;
+    clearDiagnosticDraftSession();
+  }
+
+  const nextDiagResult = Object.prototype.hasOwnProperty.call(opts, "diagnosticResult")
+    ? opts.diagnosticResult
+    : progressionState.diagnosticResult;
+
   progressionState = normalizeProgressionState({
     initialized: true,
     startingLevel: safeLevel,
     unlockedMaxChapter: maxChap,
     bypassedChapters: [],
-    updatedAt: new Date().toISOString()
+    updatedAt: new Date().toISOString(),
+    diagnosticResult: nextDiagResult
   });
 
   await persistProgressionState();
@@ -6774,7 +7423,6 @@ function openPlacementOnboardingModal(options) {
   placementModalState.isFirstTime = Boolean(opts.isFirstTime);
 
   refreshProgressionUI();
-  switchPlacementModalMode("quick");
 
   const backdrop = document.getElementById("placement-onboarding-backdrop");
   const modal = document.getElementById("placement-onboarding-modal");
@@ -6786,19 +7434,23 @@ function openPlacementOnboardingModal(options) {
     modal.classList.add("is-open");
     modal.setAttribute("aria-hidden", "false");
   }
+
+  switchPlacementModalMode(opts.initialMode === "diagnostic" ? "diagnostic" : "quick");
 }
 
 function closePlacementOnboardingModal(options) {
   const opts = options || {};
+  stopDiagnosticTimer();
+  setDiagnosticDrawerOpen(false);
   placementModalState.isOpen = false;
   const backdrop = document.getElementById("placement-onboarding-backdrop");
   const modal = document.getElementById("placement-onboarding-modal");
   if (backdrop) {
-    backdrop.classList.remove("is-open");
+    backdrop.classList.remove("is-open", "is-hidden-for-fullpage");
     backdrop.setAttribute("aria-hidden", "true");
   }
   if (modal) {
-    modal.classList.remove("is-open");
+    modal.classList.remove("is-open", "is-fullpage-workspace");
     modal.setAttribute("aria-hidden", "true");
   }
 
@@ -6849,10 +7501,13 @@ function bindUIEventListeners() {
     });
   }
 
-  // Cảnh báo trình duyệt khi người học tải lại trang hoặc đóng tab lúc đang thi thử dở
-  window.addEventListener("beforeunload", function (e) {
+  // Cảnh báo trình duyệt khi người học tải lại trang hoặc đóng tab lúc đang thi thử dở hoặc test chẩn đoán
+  window.addEventListener("beforeunload", function () {
     if (mockExamIsRunning) {
       persistActiveMockExamToSession();
+    }
+    if (placementModalState.isRunning && !placementModalState.submitted) {
+      persistDiagnosticDraftToSession();
     }
   });
 
@@ -7761,10 +8416,11 @@ function bindUIEventListeners() {
       closeGlobalSearchDropdown();
       setMobileSidebarOpen(false);
       setMockBottomDrawerOpen(false);
+      setDiagnosticDrawerOpen(false);
       if (softLockModalContext.isOpen) {
         closeSoftLockModal();
       }
-      if (placementModalState.isOpen) {
+      if (placementModalState.isOpen && placementModalState.mode !== "diagnostic") {
         closePlacementOnboardingModal();
       }
       if (socraticVivaState.isOpen) {
@@ -8034,8 +8690,16 @@ function bindUIEventListeners() {
   const backToQuickBtn = document.getElementById("placement-back-to-quick-btn");
   const diagReshuffleBtn = document.getElementById("placement-diag-reshuffle-btn");
   const diagSubmitBtn = document.getElementById("placement-diag-submit-btn");
+  const diagPaletteSubmitBtn = document.getElementById("placement-diag-palette-submit-btn");
   const diagQuestionsList = document.getElementById("placement-diag-questions-list");
-  const diagResultCard = document.getElementById("placement-diag-result");
+  const diagPaletteBody = document.getElementById("placement-diag-palette-body");
+  const diagDrawerPaletteBody = document.getElementById("placement-diag-drawer-palette-body");
+  const diagOpenDrawerBtn = document.getElementById("placement-diag-open-drawer-btn");
+  const diagCloseDrawerBtn = document.getElementById("placement-diag-close-drawer-btn");
+  const diagDrawerBackdrop = document.getElementById("placement-diag-drawer-backdrop");
+  const diagReviewFilterBar = document.getElementById("diag-review-filter-bar");
+  const diagConfirmRoadmapBtn = document.getElementById("diag-confirm-roadmap-btn");
+  const diagRetakeBtn = document.getElementById("diag-retake-btn");
 
   if (switchToDiagBtn) {
     switchToDiagBtn.addEventListener("click", function () {
@@ -8049,34 +8713,114 @@ function bindUIEventListeners() {
   }
   if (diagReshuffleBtn) {
     diagReshuffleBtn.addEventListener("click", function () {
+      const answeredCount = placementModalState.questions.filter(function (q) {
+        return Boolean(placementModalState.answers[q.id]);
+      }).length;
+      if (answeredCount > 0) {
+        const ok = window.confirm("Trộn bộ đề 45 câu mới sẽ xóa các phương án bạn đang chọn. Tiếp tục?");
+        if (!ok) return;
+      }
       buildPlacementDiagnosticQuestions();
     });
   }
   if (diagSubmitBtn) {
-    diagSubmitBtn.addEventListener("click", submitPlacementDiagnostic);
+    diagSubmitBtn.addEventListener("click", function () {
+      submitPlacementDiagnostic(false);
+    });
+  }
+  if (diagPaletteSubmitBtn) {
+    diagPaletteSubmitBtn.addEventListener("click", function () {
+      submitPlacementDiagnostic(false);
+    });
+  }
+  if (diagOpenDrawerBtn) {
+    diagOpenDrawerBtn.addEventListener("click", function () {
+      setDiagnosticDrawerOpen(true);
+    });
+  }
+  if (diagCloseDrawerBtn) {
+    diagCloseDrawerBtn.addEventListener("click", function () {
+      setDiagnosticDrawerOpen(false);
+    });
+  }
+  if (diagDrawerBackdrop) {
+    diagDrawerBackdrop.addEventListener("click", function () {
+      setDiagnosticDrawerOpen(false);
+    });
+  }
+  if (diagPaletteBody) {
+    diagPaletteBody.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-diag-jump-idx]");
+      if (!btn) return;
+      jumpToDiagnosticQuestion(parseInt(btn.getAttribute("data-diag-jump-idx"), 10));
+    });
+  }
+  if (diagDrawerPaletteBody) {
+    diagDrawerPaletteBody.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-diag-jump-idx]");
+      if (!btn) return;
+      jumpToDiagnosticQuestion(parseInt(btn.getAttribute("data-diag-jump-idx"), 10));
+    });
   }
   if (diagQuestionsList) {
     diagQuestionsList.addEventListener("click", function (e) {
       if (placementModalState.submitted) return;
+
+      const flagBtn = e.target.closest("[data-diag-flag-id]");
+      if (flagBtn) {
+        const flagQId = flagBtn.getAttribute("data-diag-flag-id");
+        const flagIdx = parseInt(flagBtn.getAttribute("data-diag-flag-idx"), 10);
+        if (placementModalState.flags[flagQId]) {
+          delete placementModalState.flags[flagQId];
+        } else {
+          placementModalState.flags[flagQId] = true;
+        }
+        if (!isNaN(flagIdx)) placementModalState.activeIdx = flagIdx;
+        const isNowFlagged = Boolean(placementModalState.flags[flagQId]);
+        flagBtn.classList.toggle("is-flagged", isNowFlagged);
+        flagBtn.textContent = isNowFlagged ? "🚩 Đã cắm cờ" : "🚩 Xem lại";
+        const cardEl = document.getElementById("diag-q-card-" + flagIdx);
+        if (cardEl) cardEl.classList.toggle("is-flagged", isNowFlagged);
+        renderDiagnosticPalette();
+        persistDiagnosticDraftToSession();
+        return;
+      }
+
       const optBtn = e.target.closest("[data-diag-q-id][data-diag-opt]");
       if (!optBtn) return;
       const qId = optBtn.getAttribute("data-diag-q-id");
+      const qIdx = parseInt(optBtn.getAttribute("data-diag-q-idx"), 10);
       const optKey = optBtn.getAttribute("data-diag-opt");
       if (!qId || !optKey) return;
+
       placementModalState.answers[qId] = optKey;
-      renderPlacementDiagnosticUI();
+      if (!isNaN(qIdx)) placementModalState.activeIdx = qIdx;
+
+      const cardEl = document.getElementById("diag-q-card-" + qIdx);
+      if (cardEl) {
+        cardEl.classList.add("is-answered");
+        cardEl.querySelectorAll(".placement-diag-opt-btn").forEach(function (btn) {
+          btn.classList.toggle("is-selected", btn.getAttribute("data-diag-opt") === optKey);
+        });
+      }
+      renderDiagnosticPalette();
+      persistDiagnosticDraftToSession();
     });
   }
-  if (diagResultCard) {
-    diagResultCard.addEventListener("click", function (e) {
-      if (e.target.closest("[data-placement-finish-diag]")) {
-        closePlacementOnboardingModal({ skipDefaultInit: true });
-        showFriendlyBanner("🚀 Lộ trình cá nhân hóa đã sẵn sàng! Chúc bạn học tập hiệu quả.", "success", 4000);
-        return;
-      }
-      if (e.target.closest("[data-placement-retry-diag]")) {
-        buildPlacementDiagnosticQuestions();
-      }
+  if (diagReviewFilterBar) {
+    diagReviewFilterBar.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-diag-review-filter]");
+      if (!btn) return;
+      placementModalState.reviewFilter = btn.getAttribute("data-diag-review-filter") || "all";
+      renderDiagnosticReviewList();
+    });
+  }
+  if (diagConfirmRoadmapBtn) {
+    diagConfirmRoadmapBtn.addEventListener("click", confirmDiagnosticRoadmap);
+  }
+  if (diagRetakeBtn) {
+    diagRetakeBtn.addEventListener("click", function () {
+      buildPlacementDiagnosticQuestions();
     });
   }
 
@@ -8179,8 +8923,9 @@ document.addEventListener("DOMContentLoaded", function () {
     updateAiTutorContextBadge();
     refreshProgressionUI();
 
-    // Nếu sinh viên lỡ nhấn F5 khi đang thi thử dở, tự động khôi phục phiên thi từ sessionStorage
+    // Nếu sinh viên lỡ nhấn F5 khi đang thi thử dở hoặc test chẩn đoán dở, tự động khôi phục từ sessionStorage
     tryRestoreMockExamFromSession(user.uid);
+    tryRestoreDiagnosticDraftFromSession(user.uid);
 
     // Kích hoạt animation lộ trình tiến độ chạy từ trái sang phải sau khi nạp xong tiến độ Firebase/localStorage
     if (currentActiveViewId === "view-overview") {
