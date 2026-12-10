@@ -162,6 +162,27 @@
                 </div>
               </div>
 
+              <!-- Góc đồng hành của Cú Phi -->
+              <div class="cuphi-companion-banner" id="cuphi-companion-banner" role="region" aria-label="Góc đồng hành của Cú Phi">
+                <div class="cuphi-companion-left">
+                  <div class="cuphi-companion-avatar" id="cuphi-overview-avatar" aria-hidden="true"></div>
+                  <div class="cuphi-companion-text">
+                    <div class="cuphi-companion-kicker">🦉 Góc đồng hành của Cú Phi</div>
+                    <p class="cuphi-companion-message" id="cuphi-overview-message">
+                      Cú Phi chào bạn! Hôm nay cùng chinh phục một chuyên đề Triết học Mác – Lênin nhé.
+                    </p>
+                  </div>
+                </div>
+                <div class="cuphi-companion-actions">
+                  <button type="button" class="btn btn-primary btn-sm" id="cuphi-overview-action-btn">
+                    ⚡ Ôn ngay cùng Cú Phi
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="cuphi-overview-chat-btn">
+                    💬 Trò chuyện với Cú Phi
+                  </button>
+                </div>
+              </div>
+
               <!-- Thẻ Chuỗi ngày tự học (Study Streak) & Mục tiêu mỗi ngày -->
               <div class="study-streak-card" id="study-streak-card" role="region" aria-label="Chuỗi ngày tự học và mục tiêu trong ngày">
                 <div class="study-streak-top">
@@ -364,6 +385,20 @@
                   </button>
                   <span class="lesson-progress-mini-pill" id="sidebar-completed-counter">0/10 chuyên đề</span>
                 </div>
+              </div>
+
+              <!-- Gợi ý trọng tâm từ Cú Phi cho chuyên đề đang mở -->
+              <div class="cuphi-materials-tip-bar" id="cuphi-materials-tip-bar" role="region" aria-label="Gợi ý trọng tâm từ Cú Phi">
+                <div class="cuphi-materials-tip-left">
+                  <div class="cuphi-materials-avatar" id="cuphi-materials-avatar" aria-hidden="true"></div>
+                  <div class="cuphi-materials-tip-body">
+                    <span class="cuphi-materials-tip-label">🦉 Gợi ý từ Cú Phi:</span>
+                    <span class="cuphi-materials-tip-text" id="cuphi-materials-tip-text">Đang tải trọng tâm chuyên đề...</span>
+                  </div>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm cuphi-materials-ask-btn" id="cuphi-materials-chat-btn">
+                  💬 Hỏi Cú Phi bài này
+                </button>
               </div>
 
               <!-- Cấu trúc 3 Tab học liệu ngang hàng bên dưới thanh điều hướng -->
@@ -1159,9 +1194,15 @@
         <!-- Thanh Topbar toàn chiều ngang sticky -->
         <div class="diag-fullpage-topbar">
           <div class="diag-topbar-left">
-            <button type="button" class="btn btn-secondary btn-sm" id="placement-back-to-quick-btn">
-              ← Quay lại Chế độ A
+            <button
+              type="button"
+              class="btn btn-diag-back-mode-a"
+              id="placement-back-to-quick-btn"
+              title="Không muốn làm bài test 45 phút? Bấm để tự chọn chương bắt đầu ngay"
+            >
+              ← Quay lại chọn trình độ thủ công (Chế độ A)
             </button>
+            <span class="diag-back-hint-text">Không muốn làm bài test 45 phút? Bấm để tự chọn chương bắt đầu ngay</span>
             <span class="diag-topbar-title">TEST CHẨN ĐOÁN ĐẦU VÀO • TRIẾT HỌC MÁC – LÊNIN (PHI1001)</span>
           </div>
 
@@ -1251,6 +1292,8 @@
               <div class="diag-report-chapters-grid" id="diag-report-chapters-bars"></div>
             </div>
 
+            <div class="diag-ai-report-section" id="diag-ai-report-container" aria-live="polite"></div>
+
             <div class="diag-report-confirm-bar">
               <label class="diag-mistake-opt-label">
                 <input type="checkbox" id="diag-add-mistakes-checkbox" checked />
@@ -1259,6 +1302,9 @@
                 </span>
               </label>
               <div class="diag-report-confirm-actions">
+                <button type="button" class="btn btn-diag-back-mode-a" id="diag-choose-mode-a-btn" title="Tự chọn chương bắt đầu thủ công ở Chế độ A">
+                  🎯 Tự chọn lại mức xuất phát (Chế độ A)
+                </button>
                 <button type="button" class="btn btn-secondary" id="diag-retake-btn">
                   ↻ Làm lại bài Test chẩn đoán
                 </button>
@@ -1267,8 +1313,6 @@
                 </button>
               </div>
             </div>
-
-            <div class="diag-ai-report-section" id="diag-ai-report-container" aria-live="polite"></div>
 
             <section class="diag-review-section" id="diag-review-section" aria-label="Xem lại chi tiết 45 câu làm bài">
               <div class="diag-review-header">
@@ -1414,14 +1458,14 @@
     </form>
   </div>
 
-  <!-- WIDGET TRỢ GIẢNG AI NỘI BỘ BÁM SÁT NGỮ CẢNH BÀI HỌC -->
+  <!-- WIDGET CÚ PHI — TRỢ GIẢNG AI NỘI BỘ BÁM SÁT NGỮ CẢNH BÀI HỌC -->
   <div id="ai-chat-container" class="ai-tutor-widget">
-    <div class="ai-tutor-panel" id="ai-tutor-panel" role="dialog" aria-label="Trợ giảng AI Triết học Mác - Lênin" aria-hidden="true">
+    <div class="ai-tutor-panel" id="ai-tutor-panel" role="dialog" aria-label="Cú Phi - Trợ giảng Triết học PHI1001" aria-hidden="true">
       <div class="ai-tutor-header">
         <div class="ai-tutor-header-info">
-          <div class="ai-tutor-avatar" aria-hidden="true">Φ</div>
+          <div class="ai-tutor-avatar cuphi-header-avatar" id="ai-tutor-header-avatar" aria-hidden="true"></div>
           <div class="ai-tutor-title-group">
-            <span class="ai-tutor-title">Trợ giảng AI Triết học</span>
+            <span class="ai-tutor-title">Cú Phi • Trợ giảng Triết học PHI1001</span>
             <span class="ai-tutor-context-badge" id="ai-tutor-context-badge">Đang bám sát: Chuyên đề 1</span>
           </div>
         </div>
@@ -1429,7 +1473,7 @@
           <button type="button" class="ai-tutor-icon-btn" id="ai-tutor-clear-btn" title="Làm mới cuộc trò chuyện" aria-label="Xóa lịch sử trò chuyện hiện tại">
             ↻
           </button>
-          <button type="button" class="ai-tutor-icon-btn" id="ai-tutor-close-btn" title="Thu gọn khung chat" aria-label="Thu gọn Trợ giảng AI">
+          <button type="button" class="ai-tutor-icon-btn" id="ai-tutor-close-btn" title="Thu gọn khung chat" aria-label="Thu gọn khung chat Cú Phi">
             ✕
           </button>
         </div>
@@ -1452,14 +1496,14 @@
       <div class="ai-tutor-messages" id="ai-tutor-messages" aria-live="polite"></div>
 
       <div class="ai-tutor-chips" id="ai-tutor-chips" aria-label="Gợi ý câu hỏi nhanh">
-        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Tóm tắt dễ hiểu mục đang học">
-          ✨ Tóm tắt dễ hiểu mục đang học
+        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi tóm tắt dễ hiểu mục đang học giúp mình nhé">
+          🦉 Cú Phi tóm tắt dễ hiểu mục này
         </button>
-        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cho ví dụ thực tiễn Việt Nam">
-          🇻🇳 Cho ví dụ thực tiễn Việt Nam
+        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cho mình ví dụ thực tiễn Việt Nam cho mục đang học">
+          🇻🇳 Cho mình ví dụ thực tiễn Việt Nam
         </button>
-        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Hỏi thử tôi 1 câu vận dụng">
-          🎯 Hỏi thử tôi 1 câu vận dụng
+        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi đố mình 1 câu vận dụng để kiểm tra hiểu bài">
+          🎯 Cú Phi đố mình 1 câu vận dụng
         </button>
       </div>
 
@@ -1469,8 +1513,8 @@
           class="ai-tutor-textarea"
           rows="1"
           maxlength="2000"
-          placeholder="Nhập câu hỏi triết học về bài đang mở..."
-          aria-label="Nhập câu hỏi gửi Trợ giảng AI"
+          placeholder="Hỏi Cú Phi bất cứ điều gì về chuyên đề đang mở..."
+          aria-label="Nhập câu hỏi gửi Cú Phi"
         ></textarea>
         <button type="submit" class="ai-tutor-send-btn" id="ai-tutor-send-btn" aria-label="Gửi câu hỏi">
           Gửi ↑
@@ -1484,10 +1528,10 @@
       id="ai-tutor-fab-btn"
       aria-expanded="false"
       aria-controls="ai-tutor-panel"
-      aria-label="Mở Trợ giảng AI Triết học Mác - Lênin"
+      aria-label="Mở khung trò chuyện với Cú Phi"
     >
-      <span class="ai-tutor-fab-emblem" aria-hidden="true">✨</span>
-      <span class="ai-tutor-fab-label">Trợ giảng AI</span>
+      <span class="ai-tutor-fab-avatar" id="ai-tutor-fab-avatar" aria-hidden="true"></span>
+      <span class="ai-tutor-fab-label">Hỏi Cú Phi</span>
     </button>
   </div>
 

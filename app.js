@@ -3144,34 +3144,48 @@ function getResultEncouragementText(correctCount, totalCount) {
   const safeTotal = Math.max(1, Number(totalCount) || 1);
   const pct = (Math.max(0, Number(correctCount) || 0) / safeTotal) * 100;
   if (pct >= 80) {
-    return "Xuất sắc! Tư duy biện chứng của bạn rất vững vàng!";
+    return "Cú Phi khen bạn! Tư duy biện chứng của bạn rất sắc bén và vững vàng!";
   }
   if (pct >= 60) {
-    return "Quá ổn rồi! Cố luyện thêm để đúng tuyệt đối luôn nha!";
+    return "Quá ổn rồi! Cú Phi tin bạn luyện thêm chút nữa sẽ đạt điểm tuyệt đối luôn nha!";
   }
-  return "Khởi đầu tốt rồi! Cùng AI lấp đầy các lỗ hổng kiến thức nhé!";
+  return "Khởi đầu tốt rồi! Cú Phi sẽ cùng bạn lấp đầy các lỗ hổng kiến thức nhé!";
 }
 
-function buildScholarMascotSvg() {
+/**
+ * Vẽ inline SVG Linh vật Cú Phi dùng chung toàn web (Cú cam đeo kính tròn, quàng khăn sọc xanh trắng, đũa phép phát sáng)
+ * @param {number} [size=176]
+ * @param {boolean} [animated=true]
+ * @returns {string}
+ */
+function getCuPhiMascotSvg(size, animated) {
+  const safeSize = Math.max(20, Number(size) || 176);
+  const showStars = animated !== false && safeSize >= 50;
+  const starsHtml = showStars
+    ? (
+        '<g class="result-mascot-star">' +
+          '<path d="M36 42L39.5 50.5L48 54L39.5 57.5L36 66L32.5 57.5L24 54L32.5 50.5L36 42Z" fill="#FDE047"/>' +
+        '</g>' +
+        '<g class="result-mascot-star is-delay-1">' +
+          '<path d="M162 28L165 35L172 38L165 41L162 48L159 41L152 38L159 35L162 28Z" fill="#FEF08A"/>' +
+        '</g>' +
+        '<g class="result-mascot-star is-delay-2">' +
+          '<circle cx="171" cy="79" r="4.5" fill="#FDE047"/>' +
+          '<circle cx="29" cy="103" r="3.5" fill="#BFDBFE"/>' +
+        '</g>'
+      )
+    : "";
+
   return (
-    '<svg class="result-mascot-svg" viewBox="0 0 200 175" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
-      '<ellipse cx="100" cy="156" rx="54" ry="9" fill="#0F172A" fill-opacity="0.22"/>' +
-      '<g class="result-mascot-star">' +
-        '<path d="M36 42L39.5 50.5L48 54L39.5 57.5L36 66L32.5 57.5L24 54L32.5 50.5L36 42Z" fill="#FDE047"/>' +
-      '</g>' +
-      '<g class="result-mascot-star is-delay-1">' +
-        '<path d="M162 28L165 35L172 38L165 41L162 48L159 41L152 38L159 35L162 28Z" fill="#FEF08A"/>' +
-      '</g>' +
-      '<g class="result-mascot-star is-delay-2">' +
-        '<circle cx="171" cy="79" r="4.5" fill="#FDE047"/>' +
-        '<circle cx="29" cy="103" r="3.5" fill="#BFDBFE"/>' +
-      '</g>' +
+    '<svg class="result-mascot-svg" width="' + safeSize + '" height="' + safeSize + '" viewBox="0 0 200 180" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+      '<ellipse cx="100" cy="158" rx="54" ry="9" fill="#0F172A" fill-opacity="0.22"/>' +
+      starsHtml +
       '<path d="M62 118C62 96 78 86 100 86C122 86 138 96 138 118V142C138 148 133 152 126 152H74C67 152 62 148 62 142V118Z" fill="#EA580C"/>' +
       '<ellipse cx="100" cy="126" rx="22" ry="18" fill="#FFEDD5"/>' +
-      '<path d="M68 38L84 54L60 66L68 38Z" fill="#F97316"/>' +
-      '<path d="M132 38L116 54L140 66L132 38Z" fill="#F97316"/>' +
-      '<path d="M71 45L80 54L66 61L71 45Z" fill="#FDBA74"/>' +
-      '<path d="M129 45L120 54L134 61L129 45Z" fill="#FDBA74"/>' +
+      '<path d="M68 36L85 52L59 66L68 36Z" fill="#F97316"/>' +
+      '<path d="M132 36L115 52L141 66L132 36Z" fill="#F97316"/>' +
+      '<path d="M71 44L81 53L65 61L71 44Z" fill="#FDBA74"/>' +
+      '<path d="M129 44L119 53L135 61L129 44Z" fill="#FDBA74"/>' +
       '<circle cx="100" cy="70" r="37" fill="#FB923C"/>' +
       '<ellipse cx="100" cy="79" rx="27" ry="20" fill="#FED7AA"/>' +
       '<ellipse cx="75" cy="80" rx="6" ry="3.5" fill="#F43F5E" fill-opacity="0.35"/>' +
@@ -3183,16 +3197,89 @@ function buildScholarMascotSvg() {
       '<circle cx="115" cy="68" r="5" fill="#0F172A"/>' +
       '<circle cx="87" cy="66" r="1.8" fill="#FFFFFF"/>' +
       '<circle cx="117" cy="66" r="1.8" fill="#FFFFFF"/>' +
-      '<path d="M94 82C96.5 85.5 103.5 85.5 106 82" stroke="#7C2D12" stroke-width="2.6" stroke-linecap="round"/>' +
+      '<path d="M96 77L100 84L104 77Z" fill="#D97706"/>' +
       '<path d="M68 99C78 106 122 106 132 99C135 105 133 113 126 115C110 119 90 119 74 115C67 113 65 105 68 99Z" fill="#1D4ED8"/>' +
       '<path d="M77 104L82 115M91 106L94 117M109 106L106 117M123 104L118 115" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>' +
       '<path d="M111 113L122 136L106 139L100 116Z" fill="#1E40AF"/>' +
       '<path d="M134 116C144 111 151 102 154 94" stroke="#FB923C" stroke-width="11" stroke-linecap="round"/>' +
       '<line x1="150" y1="98" x2="167" y2="63" stroke="#78350F" stroke-width="4.5" stroke-linecap="round"/>' +
-      '<circle cx="168" cy="61" r="8" fill="#FDE047" fill-opacity="0.38"/>' +
+      '<circle cx="168" cy="61" r="8" fill="#FDE047" fill-opacity="0.42"/>' +
       '<path d="M168 51L170.5 57.5L177 60L170.5 62.5L168 69L165.5 62.5L159 60L165.5 57.5L168 51Z" fill="#FACC15"/>' +
     '</svg>'
   );
+}
+
+function hydrateCuPhiStaticAvatars() {
+  const slots = [
+    { id: "ai-tutor-fab-avatar", size: 30, animated: false },
+    { id: "ai-tutor-header-avatar", size: 32, animated: false },
+    { id: "cuphi-overview-avatar", size: 50, animated: true },
+    { id: "cuphi-materials-avatar", size: 34, animated: false }
+  ];
+  slots.forEach(function (s) {
+    const el = document.getElementById(s.id);
+    if (el) {
+      el.innerHTML = getCuPhiMascotSvg(s.size, s.animated);
+    }
+  });
+}
+
+function renderCuPhiCompanionWidgets() {
+  const overviewMsgEl = document.getElementById("cuphi-overview-message");
+  const overviewActionBtn = document.getElementById("cuphi-overview-action-btn");
+  const materialsTipEl = document.getElementById("cuphi-materials-tip-text");
+
+  const nextLessonId = getFirstUnlockedIncompleteLesson();
+  const nextLessonObj = (nextLessonId && LESSONS_DATA[nextLessonId]) ? LESSONS_DATA[nextLessonId] : null;
+  const mistakeCount = mistakeQuestionIds ? mistakeQuestionIds.size : 0;
+  const streakDays = Number(studyStreakState && studyStreakState.currentStreak) || 0;
+
+  if (overviewMsgEl) {
+    const streakPrefix = streakDays > 0
+      ? ("Tuyệt vời! Bạn đang giữ chuỗi <strong>" + streakDays + " ngày</strong> tự học liên tiếp. ")
+      : "Cú Phi chào bạn! Hôm nay bắt đầu giữ chuỗi tự học mỗi ngày nhé. ";
+
+    if (mistakeCount > 0) {
+      overviewMsgEl.innerHTML =
+        streakPrefix +
+        "Bạn đang có <strong>" + mistakeCount + " câu</strong> trong mục <em>Câu hay làm sai</em> — ôn dứt điểm cùng Cú Phi ngay nhé!";
+      if (overviewActionBtn) {
+        overviewActionBtn.textContent = "⚡ Ôn " + mistakeCount + " câu sai cùng Cú Phi";
+        overviewActionBtn.setAttribute("data-cuphi-action", "mistakes");
+        overviewActionBtn.removeAttribute("data-lesson-id");
+      }
+    } else if (nextLessonObj) {
+      overviewMsgEl.innerHTML =
+        streakPrefix +
+        "Mục tiêu kế tiếp đang chờ bạn chinh phục là <strong>" +
+        escapeHtml((nextLessonObj.badge ? nextLessonObj.badge + " — " : "") + nextLessonObj.title) +
+        "</strong>.";
+      if (overviewActionBtn) {
+        overviewActionBtn.textContent = "⚡ Học ngay bài kế tiếp";
+        overviewActionBtn.setAttribute("data-cuphi-action", "lesson");
+        overviewActionBtn.setAttribute("data-lesson-id", nextLessonId);
+      }
+    } else {
+      overviewMsgEl.innerHTML =
+        streakPrefix +
+        "Bạn đã hoàn thành toàn bộ chuyên đề! Hãy vào Phòng thi thử 45 phút để tổng ôn kiến thức cùng Cú Phi.";
+      if (overviewActionBtn) {
+        overviewActionBtn.textContent = "⚡ Thi thử 45 phút ngay";
+        overviewActionBtn.setAttribute("data-cuphi-action", "mock");
+        overviewActionBtn.removeAttribute("data-lesson-id");
+      }
+    }
+  }
+
+  if (materialsTipEl) {
+    const activeLesson = (currentLessonId && LESSONS_DATA[currentLessonId]) ? LESSONS_DATA[currentLessonId] : null;
+    if (activeLesson) {
+      const focusText = activeLesson.shortDesc || activeLesson.summary || activeLesson.title || "";
+      materialsTipEl.textContent = (activeLesson.badge ? activeLesson.badge + ": " : "") + focusText;
+    } else {
+      materialsTipEl.textContent = "Chọn một chuyên đề để Cú Phi tóm tắt trọng tâm và gợi ý ví dụ thực tiễn cho bạn.";
+    }
+  }
 }
 
 /**
@@ -3264,7 +3351,8 @@ function renderTestResultHeroCard(options) {
     '<div class="test-result-hero-grid">' +
       '<div class="result-mascot-card">' +
         '<span class="result-mascot-badge">' + escapeHtml(subtitleBadge) + '</span>' +
-        '<div class="result-mascot-svg-wrap">' + buildScholarMascotSvg() + '</div>' +
+        '<div class="result-mascot-svg-wrap">' + getCuPhiMascotSvg(176, true) + '</div>' +
+        '<div class="result-cuphi-nameplate">🦉 Cú Phi • Bạn đồng hành Triết học</div>' +
         '<div class="result-mascot-message">' + escapeHtml(encouragementText) + '</div>' +
       '</div>' +
       '<div class="result-stats-card">' +
@@ -4017,6 +4105,7 @@ async function loadMistakeQuestionIdsForUser(uid) {
   }
 
   updateQuizFilterButtonsCount();
+  renderCuPhiCompanionWidgets();
 }
 
 async function persistMistakeQuestionIds() {
@@ -4059,6 +4148,7 @@ async function recordMistakeQuestionIds(idsList) {
   if (changed) {
     await persistMistakeQuestionIds();
   }
+  renderCuPhiCompanionWidgets();
 }
 
 async function removeMistakeQuestionId(qId) {
@@ -4066,6 +4156,7 @@ async function removeMistakeQuestionId(qId) {
   mistakeQuestionIds.delete(qId);
   updateQuizFilterButtonsCount();
   await persistMistakeQuestionIds();
+  renderCuPhiCompanionWidgets();
 }
 
 /* ============================================================================
@@ -4965,6 +5056,7 @@ function renderStudyStreakCard() {
 
   if (barEl) barEl.style.width = goalPct + "%";
   if (pctEl) pctEl.textContent = goalPct + "%";
+  renderCuPhiCompanionWidgets();
 }
 
 async function loadStudyStreakForUser(uid) {
@@ -5300,9 +5392,12 @@ function renderAiTutorWelcomeMessage() {
   aiPinPayloads = [];
   const ctx = getActiveLessonContextForAI();
   messagesEl.innerHTML =
-    '<div class="ai-chat-bubble is-bot">' +
-      '<p>Xin chào! Tôi là <strong>Trợ giảng AI Triết học Mác - Lênin</strong> (khóa nguồn Giáo trình Bộ GD&amp;ĐT).</p>' +
-      '<p>Lịch sử hỏi đáp được lưu riêng cho chuyên đề đang mở (<strong>' + escapeHtml(ctx.badge ? ctx.badge + " — " + ctx.title : ctx.title) + '</strong>). Hãy chọn gợi ý nhanh hoặc đặt câu hỏi bất kỳ!</p>' +
+    '<div class="ai-chat-row is-bot">' +
+      '<div class="ai-chat-bot-avatar" aria-hidden="true">' + getCuPhiMascotSvg(26, false) + '</div>' +
+      '<div class="ai-chat-bubble is-bot">' +
+        '<p>Chào bạn! Mình là <strong>Cú Phi 🦉</strong> — bạn đồng hành học Triết học Mác - Lênin (chuẩn Giáo trình Bộ GD&amp;ĐT).</p>' +
+        '<p>Mình đã ghi nhớ ngữ cảnh chuyên đề bạn đang mở (<strong>' + escapeHtml(ctx.badge ? ctx.badge + " — " + ctx.title : ctx.title) + '</strong>). Bấm gợi ý nhanh hoặc nhắn câu hỏi bất kỳ cho Cú Phi nhé!</p>' +
+      '</div>' +
     '</div>';
 }
 
@@ -5424,7 +5519,19 @@ function appendAiTutorBubble(role, contentStr, isRichHtml, bubbleOptions) {
     bubble.appendChild(actionsRow);
   }
 
-  messagesEl.appendChild(bubble);
+  if (role === "bot") {
+    const row = document.createElement("div");
+    row.className = "ai-chat-row is-bot";
+    const avatar = document.createElement("div");
+    avatar.className = "ai-chat-bot-avatar";
+    avatar.setAttribute("aria-hidden", "true");
+    avatar.innerHTML = getCuPhiMascotSvg(26, false);
+    row.appendChild(avatar);
+    row.appendChild(bubble);
+    messagesEl.appendChild(row);
+  } else {
+    messagesEl.appendChild(bubble);
+  }
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
@@ -5524,15 +5631,26 @@ function showAiTutorTypingIndicator() {
   if (!messagesEl) return;
   removeAiTutorTypingIndicator();
 
+  const row = document.createElement("div");
+  row.id = "ai-tutor-typing-bubble";
+  row.className = "ai-chat-row is-bot";
+  row.setAttribute("aria-label", "Cú Phi đang soạn câu trả lời");
+
+  const avatar = document.createElement("div");
+  avatar.className = "ai-chat-bot-avatar";
+  avatar.setAttribute("aria-hidden", "true");
+  avatar.innerHTML = getCuPhiMascotSvg(26, false);
+
   const typingEl = document.createElement("div");
-  typingEl.id = "ai-tutor-typing-bubble";
   typingEl.className = "ai-chat-bubble is-bot ai-typing-indicator";
-  typingEl.setAttribute("aria-label", "Trợ giảng AI đang soạn câu trả lời");
   typingEl.innerHTML =
     '<span class="ai-typing-dot"></span>' +
     '<span class="ai-typing-dot"></span>' +
     '<span class="ai-typing-dot"></span>';
-  messagesEl.appendChild(typingEl);
+
+  row.appendChild(avatar);
+  row.appendChild(typingEl);
+  messagesEl.appendChild(row);
   messagesEl.scrollTop = messagesEl.scrollHeight;
 }
 
@@ -6440,6 +6558,8 @@ function refreshProgressionUI() {
     const cardLevel = card.getAttribute("data-placement-level");
     card.classList.toggle("is-current-level", progressionState.initialized && cardLevel === progressionState.startingLevel);
   });
+
+  renderCuPhiCompanionWidgets();
 }
 
 async function reconcileProgressionAfterBootstrap(uid) {
@@ -7169,8 +7289,8 @@ function renderDiagnosticAiReportBox() {
   if (placementModalState.isAiLoading) {
     boxEl.innerHTML =
       '<div class="diag-ai-loading-box">' +
-        '<span aria-hidden="true">🤖</span>' +
-        '<span>Gemini AI đang phân tích chi tiết các câu đúng &amp; câu sai trên 3 chương để lập báo cáo năng lực cho bạn...</span>' +
+        '<span class="diag-ai-report-avatar" aria-hidden="true">' + getCuPhiMascotSvg(36, false) + '</span>' +
+        '<span>🦉 Cú Phi đang phân tích chi tiết các câu đúng &amp; câu sai trên 3 chương để lập nhận xét chuyên sâu cho bạn...</span>' +
       '</div>';
     return;
   }
@@ -7182,8 +7302,8 @@ function renderDiagnosticAiReportBox() {
   }
 
   const sourceBadge = report.isFallback
-    ? '<span class="academic-badge">📊 Phân tích tự động theo Giáo trình</span>'
-    : '<span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">✨ Phân tích chuyên sâu từ Gemini AI</span>';
+    ? '<span class="academic-badge">📊 Cú Phi phân tích theo Giáo trình</span>'
+    : '<span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">✨ Nhận xét chuyên sâu từ Cú Phi AI</span>';
 
   const toListItems = function (arr) {
     return (Array.isArray(arr) ? arr : []).map(function (item) {
@@ -7191,26 +7311,83 @@ function renderDiagnosticAiReportBox() {
     }).join("");
   };
 
+  let weakestChapNum = 1;
+  if (placementModalState.result) {
+    const sorted = [
+      { num: 1, val: placementModalState.result.ch1Correct },
+      { num: 2, val: placementModalState.result.ch2Correct },
+      { num: 3, val: placementModalState.result.ch3Correct }
+    ].sort(function (a, b) { return a.val - b.val; });
+    weakestChapNum = sorted[0].num;
+  }
+
+  const roadmapStepsHtml = (Array.isArray(report.actionableRoadmap) ? report.actionableRoadmap : []).map(function (step, idx) {
+    return (
+      '<div class="diag-ai-roadmap-step">' +
+        '<span class="diag-ai-roadmap-num">' + (idx + 1) + '</span>' +
+        '<span>' + escapeHtml(step) + '</span>' +
+      '</div>'
+    );
+  }).join("");
+
   boxEl.innerHTML =
     '<div class="diag-ai-report-header">' +
-      '<h3 class="diag-ai-report-title">Báo cáo Nhận xét &amp; Đánh giá Năng lực Đầu vào</h3>' +
+      '<div class="diag-ai-report-title-wrap">' +
+        '<div class="diag-ai-report-avatar" aria-hidden="true">' + getCuPhiMascotSvg(38, false) + '</div>' +
+        '<h3 class="diag-ai-report-title">🦉 Nhận xét tổng quan từ Cú Phi</h3>' +
+      '</div>' +
       sourceBadge +
     '</div>' +
-    '<div class="diag-ai-overall-box">' + escapeHtml(report.overallEvaluation) + '</div>' +
-    '<div class="diag-ai-cards-grid">' +
+    '<div class="diag-ai-overall-box">' + formatAiSafeRichHtml(report.overallEvaluation) + '</div>' +
+    '<div class="diag-ai-two-col-grid">' +
       '<div class="diag-ai-card is-strengths">' +
-        '<div class="diag-ai-card-title">✅ Điểm mạnh đã nắm vững</div>' +
+        '<div class="diag-ai-card-title">✅ Điểm mạnh đã nắm vững (từ các câu làm đúng)</div>' +
         '<ul class="diag-ai-card-list">' + toListItems(report.masteredStrengths) + '</ul>' +
       '</div>' +
       '<div class="diag-ai-card is-gaps">' +
-        '<div class="diag-ai-card-title">⚠️ Lỗ hổng kiến thức trọng tâm</div>' +
+        '<div class="diag-ai-card-title">⚠️ Lỗ hổng kiến thức cần lấp đầy (từ các câu sai/bỏ qua)</div>' +
         '<ul class="diag-ai-card-list">' + toListItems(report.errorGapsAnalysis) + '</ul>' +
       '</div>' +
-      '<div class="diag-ai-card is-roadmap">' +
-        '<div class="diag-ai-card-title">🎯 Lộ trình hành động ưu tiên</div>' +
-        '<ul class="diag-ai-card-list">' + toListItems(report.actionableRoadmap) + '</ul>' +
+    '</div>' +
+    '<div class="diag-ai-roadmap-band">' +
+      '<div class="diag-ai-card-title">🧭 Lộ trình 3 bước Cú Phi đề xuất cho bạn</div>' +
+      '<div class="diag-ai-roadmap-list">' + roadmapStepsHtml + '</div>' +
+      '<div class="diag-ai-roadmap-cta-row">' +
+        '<span class="diag-ai-roadmap-cta-note">Ưu tiên ôn tập ngay tại Chương ' + weakestChapNum + ' để bứt phá điểm số nhanh nhất:</span>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-cuphi-open-priority-chapter="' + weakestChapNum + '">' +
+          '🚀 Mở ngay Chương ' + weakestChapNum + ' để ôn trước tiên →' +
+        '</button>' +
       '</div>' +
     '</div>';
+}
+
+async function openPriorityChapterFromDiagnostic(chapNum) {
+  const safeChapNum = Math.min(3, Math.max(1, Number(chapNum) || 1));
+  const targetChapId = getChapterIdByNum(safeChapNum);
+
+  await confirmDiagnosticRoadmap();
+
+  if (!isChapterUnlocked(targetChapId)) {
+    if (progressionState.bypassedChapters.indexOf(targetChapId) === -1) {
+      progressionState.bypassedChapters.push(targetChapId);
+    }
+    await persistProgressionState();
+    refreshProgressionUI();
+  }
+
+  const targetLesson = getLessonKeys().find(function (k) {
+    return resolveLessonChapterId(k, LESSONS_DATA[k]) === targetChapId;
+  }) || getFirstUnlockedIncompleteLesson(targetChapId);
+
+  if (targetLesson) {
+    selectLesson(targetLesson);
+    switchDashboardView("view-materials");
+    showFriendlyBanner(
+      "🦉 Cú Phi đã mở Chương " + safeChapNum + " để bạn ôn ngay trọng tâm còn yếu!",
+      "success",
+      4500
+    );
+  }
 }
 
 function renderDiagnosticReviewList() {
@@ -8969,6 +9146,8 @@ function bindUIEventListeners() {
   const diagDrawerBackdrop = document.getElementById("placement-diag-drawer-backdrop");
   const diagReviewFilterBar = document.getElementById("diag-review-filter-bar");
   const diagConfirmRoadmapBtn = document.getElementById("diag-confirm-roadmap-btn");
+  const diagChooseModeABtn = document.getElementById("diag-choose-mode-a-btn");
+  const diagAiReportBox = document.getElementById("diag-ai-report-container");
   const diagRetakeBtn = document.getElementById("diag-retake-btn");
 
   if (switchToDiagBtn) {
@@ -9088,9 +9267,60 @@ function bindUIEventListeners() {
   if (diagConfirmRoadmapBtn) {
     diagConfirmRoadmapBtn.addEventListener("click", confirmDiagnosticRoadmap);
   }
+  if (diagChooseModeABtn) {
+    diagChooseModeABtn.addEventListener("click", function () {
+      switchPlacementModalMode("quick");
+    });
+  }
+  if (diagAiReportBox) {
+    diagAiReportBox.addEventListener("click", function (e) {
+      const btn = e.target.closest("[data-cuphi-open-priority-chapter]");
+      if (!btn) return;
+      const chapNum = parseInt(btn.getAttribute("data-cuphi-open-priority-chapter"), 10);
+      openPriorityChapterFromDiagnostic(chapNum);
+    });
+  }
   if (diagRetakeBtn) {
     diagRetakeBtn.addEventListener("click", function () {
       buildPlacementDiagnosticQuestions();
+    });
+  }
+
+  // 15. Sự kiện Góc đồng hành của Cú Phi trên Tổng quan & Không gian học liệu
+  const cuPhiOverviewActionBtn = document.getElementById("cuphi-overview-action-btn");
+  const cuPhiOverviewChatBtn = document.getElementById("cuphi-overview-chat-btn");
+  const cuPhiMaterialsChatBtn = document.getElementById("cuphi-materials-chat-btn");
+
+  if (cuPhiOverviewActionBtn) {
+    cuPhiOverviewActionBtn.addEventListener("click", function () {
+      const action = cuPhiOverviewActionBtn.getAttribute("data-cuphi-action") || "lesson";
+      if (action === "mistakes") {
+        switchDashboardView("view-practice");
+        switchPracticeMode("practice-pane-single");
+        applyQuizChapterFilter("mistakes");
+        return;
+      }
+      if (action === "mock") {
+        switchDashboardView("view-practice");
+        switchPracticeMode("practice-pane-exam");
+        return;
+      }
+      const targetLesson = cuPhiOverviewActionBtn.getAttribute("data-lesson-id") || getFirstUnlockedIncompleteLesson();
+      if (targetLesson) {
+        attemptOpenLesson(targetLesson, { switchView: true });
+      } else {
+        switchDashboardView("view-materials");
+      }
+    });
+  }
+  if (cuPhiOverviewChatBtn) {
+    cuPhiOverviewChatBtn.addEventListener("click", function () {
+      setAiTutorPanelOpen(true);
+    });
+  }
+  if (cuPhiMaterialsChatBtn) {
+    cuPhiMaterialsChatBtn.addEventListener("click", function () {
+      setAiTutorPanelOpen(true);
     });
   }
 
@@ -9139,6 +9369,8 @@ function bindUIEventListeners() {
    KHỞI ĐỘNG ỨNG DỤNG & BẢO VỆ TRANG BẰNG FIREBASE AUTH GUARD (./auth.js)
    ============================================================================ */
 document.addEventListener("DOMContentLoaded", function () {
+  hydrateCuPhiStaticAvatars();
+  renderCuPhiCompanionWidgets();
   renderCurrentDateFormatted();
   renderMonthlyActivityHeatmap();
   bindUIEventListeners();
