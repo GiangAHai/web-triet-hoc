@@ -7252,6 +7252,56 @@ ul {
   color: #15803D;
 }
 
+.ai-tutor-keys-route-status {
+  font-size: 0.71rem;
+  font-weight: 700;
+  line-height: 1.42;
+  padding: 0.36rem 0.55rem;
+  border-radius: 8px;
+  border: 1px solid #CBD5E1;
+  background-color: #FFFFFF;
+  color: #334155;
+}
+
+.ai-tutor-keys-route-status.is-direct {
+  background-color: #ECFDF5;
+  border-color: #6EE7B7;
+  color: #047857;
+}
+
+.ai-tutor-keys-route-status.is-ready {
+  background-color: #EFF6FF;
+  border-color: #93C5FD;
+  color: #1D4ED8;
+}
+
+.ai-tutor-keys-route-status.is-blocked {
+  background-color: #FEF2F2;
+  border-color: #FCA5A5;
+  color: #B91C1C;
+}
+
+.ai-geo-open-keys-btn {
+  margin-top: 0.48rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32rem;
+  padding: 0.36rem 0.72rem;
+  border-radius: 8px;
+  border: 1px solid #2563EB;
+  background-color: #EFF6FF;
+  color: #1D4ED8;
+  font-size: 0.76rem;
+  font-weight: 800;
+  cursor: pointer;
+  transition: background-color var(--transition), transform var(--transition);
+}
+
+.ai-geo-open-keys-btn:hover {
+  background-color: #DBEAFE;
+  transform: translateY(-1px);
+}
+
 /* 18B. Cụm Linh vật Cú Phi & Bong bóng thoại cổ vũ nổi trên màn hình */
 .cuphi-floating-dock {
   pointer-events: none;

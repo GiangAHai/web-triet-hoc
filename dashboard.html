@@ -1520,8 +1520,11 @@
           placeholder="Dán 1 hoặc nhiều Key cách nhau dấu phẩy (VD: AQ.Ab8..., AIzaSy..., AIzaSy...)"
           aria-label="Nhập danh sách Gemini API Key cách nhau bởi dấu phẩy"
         ></textarea>
+        <div class="ai-tutor-keys-route-status" id="ai-tutor-keys-route-status" aria-live="polite">
+          ☁️ Đường truyền: Mặc định qua máy chủ Cloudflare (0 Key cá nhân).
+        </div>
         <p class="ai-tutor-keys-hint">
-          Tự động xoay vòng &amp; đổi Key khi gặp lỗi hạn mức (429). Để trống để dùng Key mặc định trên Cloudflare.
+          Key cá nhân chỉ lưu cục bộ trên trình duyệt (<code>localStorage</code>), tự xoay vòng khi chạm hạn mức (429) và tự chuyển sang kết nối trực tiếp khi máy chủ Cloudflare bị chặn vùng. Để trống để dùng Key máy chủ.
         </p>
         <div class="ai-tutor-keys-actions">
           <button type="button" class="btn btn-primary btn-sm" id="ai-tutor-keys-save-btn">💾 Lưu danh sách Key</button>

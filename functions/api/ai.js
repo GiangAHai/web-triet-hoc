@@ -27,8 +27,9 @@ import {
 const DEFAULT_FIREBASE_PROJECT_ID = "luu-diem-triet-hoc";
 const GOOGLE_SECURETOKEN_JWK_URL =
   "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com";
+const GEMINI_MODEL = "gemini-3.5-flash-lite";
 const GEMINI_GENERATE_ENDPOINT =
-  "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent";
+  "https://generativelanguage.googleapis.com/v1beta/models/" + GEMINI_MODEL + ":generateContent";
 
 const MAX_INPUT_CHARS = 8000;
 const RATE_LIMIT_WINDOW_MS = 60 * 1000;
@@ -400,7 +401,6 @@ function buildChatGeminiPayload(body) {
     },
     contents: contents,
     generationConfig: {
-      temperature: 0.45,
       maxOutputTokens: 1200
     }
   };
@@ -468,7 +468,6 @@ function buildGradeEssayGeminiPayload(body) {
       }
     ],
     generationConfig: {
-      temperature: 0.2,
       maxOutputTokens: 1400,
       responseMimeType: "application/json",
       responseSchema: {
@@ -587,7 +586,6 @@ function buildExplainMistakeGeminiPayload(body) {
       }
     ],
     generationConfig: {
-      temperature: 0.3,
       maxOutputTokens: 900
     }
   };
@@ -680,7 +678,6 @@ function buildSocraticVivaGeminiPayload(body) {
       },
       contents: contents,
       generationConfig: {
-        temperature: 0.3,
         maxOutputTokens: 1400,
         responseMimeType: "application/json",
         responseSchema: {
@@ -839,7 +836,6 @@ function buildAdaptiveDrillGeminiPayload(body) {
           }
         ],
         generationConfig: {
-          temperature: 0.35,
           maxOutputTokens: 2800,
           responseMimeType: "application/json",
           responseSchema: {
@@ -886,7 +882,6 @@ function buildAdaptiveDrillGeminiPayload(body) {
         }
       ],
       generationConfig: {
-        temperature: 0.35,
         maxOutputTokens: 4096,
         responseMimeType: "application/json",
         responseSchema: {
@@ -1183,7 +1178,6 @@ function buildDiagnosticReportGeminiPayload(body) {
       }
     ],
     generationConfig: {
-      temperature: 0.25,
       maxOutputTokens: 2400,
       responseMimeType: "application/json",
       responseSchema: {
@@ -1250,7 +1244,7 @@ function parseDiagnosticReportJsonSafely(rawText) {
 }
 
 /**
- * Tách danh sách Gemini API Key phân tách bởi dấu phẩy hoặc xuống dòng.
+ * Tách danh sách Gemini API Key phân tách bởi dấu phẩy hoặc xuống dòng, khử trùng lặp bằng Set.
  * Chấp nhận cả định dạng AQ... mới và AIza... truyền thống.
  */
 function parseApiKeyList(rawStr) {
@@ -1262,7 +1256,7 @@ function parseApiKeyList(rawStr) {
   const keys = [];
   const parts = trimmed.split(/[\r\n,]+/);
   for (let i = 0; i < parts.length && keys.length < 20; i++) {
-    const candidate = parts[i].trim().replace(/^["']+|["']+$/g, "");
+    const candidate = parts[i].trim().replace(/^["']+|["']+$/g, "").trim();
     if (!candidate || seen.has(candidate)) continue;
     if (!/^[\x21-\x7E]{10,256}$/.test(candidate)) continue;
     seen.add(candidate);
@@ -1284,25 +1278,25 @@ function rotatePoolWithRandomStart(keys) {
 }
 
 function resolveGeminiKeyCandidates(request, env) {
-  const customKeys = rotatePoolWithRandomStart(
-    parseApiKeyList(request.headers.get("X-Custom-Gemini-Keys") || "")
-  );
+  const customKeys = parseApiKeyList(request.headers.get("X-Custom-Gemini-Keys") || "");
 
   const rawEnvKeys = parseApiKeyList(env && typeof env.GEMINI_API_KEYS === "string" ? env.GEMINI_API_KEYS : "");
   const rawLegacyKey = parseApiKeyList(env && typeof env.GEMINI_API_KEY === "string" ? env.GEMINI_API_KEY : "");
-  const envSeen = new Set();
-  const envMerged = [];
+  const serverSeen = new Set();
+  const serverKeys = [];
   rawEnvKeys.concat(rawLegacyKey).forEach(function (k) {
-    if (!envSeen.has(k)) {
-      envSeen.add(k);
-      envMerged.push(k);
+    if (!serverSeen.has(k)) {
+      serverSeen.add(k);
+      serverKeys.push(k);
     }
   });
-  const rotatedEnvKeys = rotatePoolWithRandomStart(envMerged);
+
+  const rotatedCustomKeys = rotatePoolWithRandomStart(customKeys);
+  const rotatedServerKeys = rotatePoolWithRandomStart(serverKeys);
 
   const finalSeen = new Set();
   const ordered = [];
-  customKeys.concat(rotatedEnvKeys).forEach(function (k) {
+  rotatedCustomKeys.concat(rotatedServerKeys).forEach(function (k) {
     if (!finalSeen.has(k)) {
       finalSeen.add(k);
       ordered.push(k);
@@ -1311,23 +1305,51 @@ function resolveGeminiKeyCandidates(request, env) {
 
   return {
     keys: ordered,
-    customCount: customKeys.length,
-    envCount: rotatedEnvKeys.length
+    customKeyCount: customKeys.length,
+    serverKeyCount: serverKeys.length
   };
+}
+
+function isGeminiGeoBlockedError(httpStatus, errJson, sanitizedMsg) {
+  const msgLower = String(sanitizedMsg || "").toLowerCase();
+  if (
+    msgLower.includes("user location is not supported") ||
+    msgLower.includes("location is not supported")
+  ) {
+    return true;
+  }
+  const errStatus = (errJson && errJson.error && errJson.error.status)
+    ? String(errJson.error.status)
+    : "";
+  if (
+    errStatus === "FAILED_PRECONDITION" &&
+    (httpStatus === 400 || httpStatus === 403) &&
+    /location|region|country|not supported for the api use/i.test(msgLower)
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /**
  * Gọi Gemini 3.5 Flash-Lite với cơ chế tự động chuyển Key kế tiếp khi gặp lỗi 429/400/401/403/5xx hoặc lỗi mạng.
+ * Dừng sớm ngay khi Google từ chối theo vùng địa lý (Geo-Block) để tránh thử vô ích trên cùng 1 IP Cloudflare.
  */
-async function callGeminiWithKeyFailover(geminiPayload, keyCandidates) {
+async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
   const payloadJson = JSON.stringify(geminiPayload);
   const failoverStatuses = new Set([400, 401, 403, 429, 500, 502, 503, 504]);
+  const cfColo = (meta && meta.cfColo) ? String(meta.cfColo) : "unknown";
+  const customKeyCount = meta && typeof meta.customKeyCount === "number" ? meta.customKeyCount : 0;
+  const serverKeyCount = meta && typeof meta.serverKeyCount === "number" ? meta.serverKeyCount : 0;
+
   let sawRateLimit = false;
   let sawAuthError = false;
+  let attemptedCount = 0;
   let lastErrorMsg = "Không thể nhận phản hồi hợp lệ từ máy chủ Gemini.";
 
   for (let i = 0; i < keyCandidates.length; i++) {
     const apiKey = keyCandidates[i];
+    attemptedCount += 1;
     try {
       const geminiResp = await fetch(GEMINI_GENERATE_ENDPOINT, {
         method: "POST",
@@ -1340,7 +1362,7 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates) {
 
       if (geminiResp.ok) {
         const geminiData = await geminiResp.json();
-        return { ok: true, data: geminiData };
+        return { ok: true, data: geminiData, attemptedCount: attemptedCount };
       }
 
       const errJson = await geminiResp.json().catch(function () { return null; });
@@ -1350,6 +1372,22 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates) {
           : ("Gemini API phản hồi mã HTTP " + geminiResp.status);
       // Tránh lộ bất kỳ mảnh API key nào nếu thông báo upstream có nhắc lại tham số
       lastErrorMsg = rawUpstreamMsg.replace(/AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z._-]{10,}/g, "[API_KEY]");
+
+      // Dừng sớm ngay nếu Google chặn vùng địa lý của máy chủ Cloudflare Edge đang xử lý
+      if (isGeminiGeoBlockedError(geminiResp.status, errJson, lastErrorMsg)) {
+        return {
+          ok: false,
+          status: geminiResp.status === 403 ? 403 : 400,
+          errorCode: "GEO_BLOCKED",
+          colo: cfColo,
+          customKeyCount: customKeyCount,
+          serverKeyCount: serverKeyCount,
+          model: GEMINI_MODEL,
+          attemptedCount: attemptedCount,
+          error:
+            "Máy chủ biên Cloudflare (" + cfColo + ") đang nằm ngoài vùng Gemini API hỗ trợ (" + lastErrorMsg + ")."
+        };
+      }
 
       if (geminiResp.status === 429) sawRateLimit = true;
       if (geminiResp.status === 400 || geminiResp.status === 401 || geminiResp.status === 403) sawAuthError = true;
@@ -1368,11 +1406,17 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates) {
     }
   }
 
-  const triedCount = keyCandidates.length;
+  const triedCount = attemptedCount || keyCandidates.length;
   if (sawRateLimit && !sawAuthError) {
     return {
       ok: false,
       status: 429,
+      errorCode: "RATE_LIMITED",
+      colo: cfColo,
+      customKeyCount: customKeyCount,
+      serverKeyCount: serverKeyCount,
+      model: GEMINI_MODEL,
+      attemptedCount: triedCount,
       error: "Tất cả " + triedCount + " Gemini API Key đang tạm chạm giới hạn (Rate Limit 429). Vui lòng thêm Key mới vào nút 🔑 API Keys hoặc đợi ít phút."
     };
   }
@@ -1380,12 +1424,24 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates) {
     return {
       ok: false,
       status: 502,
+      errorCode: "AUTH_ERROR",
+      colo: cfColo,
+      customKeyCount: customKeyCount,
+      serverKeyCount: serverKeyCount,
+      model: GEMINI_MODEL,
+      attemptedCount: triedCount,
       error: "Đã thử " + triedCount + " Key nhưng chưa thành công (" + lastErrorMsg + "). Hãy kiểm tra lại danh sách Key trong 🔑 API Keys hoặc trên Cloudflare."
     };
   }
   return {
     ok: false,
     status: 502,
+    errorCode: "UPSTREAM_ERROR",
+    colo: cfColo,
+    customKeyCount: customKeyCount,
+    serverKeyCount: serverKeyCount,
+    model: GEMINI_MODEL,
+    attemptedCount: triedCount,
     error: "Lỗi từ máy chủ AI (đã thử " + triedCount + " Key): " + lastErrorMsg
   };
 }
@@ -1404,6 +1460,8 @@ export async function onRequestOptions(context) {
 export async function onRequestPost(context) {
   const { request, env } = context;
   const corsHeaders = buildCorsHeaders(request);
+  const cfColo = (request.cf && request.cf.colo) ? String(request.cf.colo) : "unknown";
+  const cfPlacement = request.headers.get("cf-placement") || "";
 
   // 1. Kiểm tra Origin / Referer hợp lệ
   if (!isAllowedOriginOrReferer(request)) {
@@ -1419,8 +1477,14 @@ export async function onRequestPost(context) {
   if (keyCandidates.keys.length === 0) {
     return jsonResponse(
       {
+        ok: false,
         error: "Chưa có Gemini API Key nào được cấu hình (trên biến môi trường Cloudflare hoặc nút 🔑 API Keys trong khung Cú Phi).",
-        code: "MISSING_GEMINI_API_KEY"
+        code: "MISSING_GEMINI_API_KEY",
+        errorCode: "MISSING_GEMINI_API_KEY",
+        colo: cfColo,
+        customKeyCount: 0,
+        serverKeyCount: 0,
+        model: GEMINI_MODEL
       },
       503,
       corsHeaders
@@ -1518,10 +1582,26 @@ export async function onRequestPost(context) {
   }
 
   // 6. Gọi Gemini 3.5 Flash-Lite từ Cloudflare Edge với cơ chế tự xoay vòng nhiều API Key
-  const failoverOutcome = await callGeminiWithKeyFailover(geminiPayload, keyCandidates.keys);
+  const failoverOutcome = await callGeminiWithKeyFailover(geminiPayload, keyCandidates.keys, {
+    cfColo: cfColo,
+    customKeyCount: keyCandidates.customKeyCount,
+    serverKeyCount: keyCandidates.serverKeyCount
+  });
   if (!failoverOutcome.ok) {
+    const errBody = {
+      ok: false,
+      error: failoverOutcome.error,
+      errorCode: failoverOutcome.errorCode || "UPSTREAM_ERROR",
+      colo: failoverOutcome.colo || cfColo,
+      customKeyCount: keyCandidates.customKeyCount,
+      serverKeyCount: keyCandidates.serverKeyCount,
+      model: GEMINI_MODEL
+    };
+    if (cfPlacement) {
+      errBody.placement = cfPlacement;
+    }
     return jsonResponse(
-      { error: failoverOutcome.error },
+      errBody,
       failoverOutcome.status || 502,
       corsHeaders
     );
