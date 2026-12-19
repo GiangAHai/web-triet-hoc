@@ -108,9 +108,9 @@
               type="text"
               id="global-instant-search-input"
               class="header-search-input"
-              placeholder="Tìm nhanh khái niệm, chuyên đề, câu hỏi..."
+              placeholder="Tìm nhanh bài học, câu hỏi..."
               autocomplete="off"
-              aria-label="Tìm nhanh khái niệm, chuyên đề, câu hỏi"
+              aria-label="Tìm nhanh bài học, câu hỏi"
             />
             <kbd class="header-search-kbd" id="header-search-kbd-hint" aria-hidden="true">Ctrl K</kbd>
             <button type="button" class="header-search-clear-btn" id="global-search-clear-btn" aria-label="Xóa từ khóa">✕</button>
@@ -773,7 +773,7 @@
                       <div class="essay-keywords-row" id="essay-active-keywords-row"></div>
                     </div>
 
-                    <!-- Khung nhập Bài làm tự luận của sinh viên (AI Serverless tự động, không cần nhập API Key) -->
+                    <!-- Khung nhập Bài làm tự luận của sinh viên (AI Serverless tự động) -->
                     <label for="essay-student-answer" class="essay-field-label" style="display:block;margin-top:0.5rem;">Bài làm tự luận của bạn:</label>
                     <textarea
                       id="essay-student-answer"
@@ -1119,44 +1119,8 @@
                   <div class="companion-profile-top">
                     <div class="companion-profile-avatar" id="companion-profile-avatar" aria-hidden="true"></div>
                     <div class="companion-profile-meta">
-                      <span class="companion-profile-kicker">PHI1001 • AI Tutor</span>
-                      <h2 class="companion-profile-title">Cú Phi • Bạn Đồng Hành PHI1001</h2>
-                    </div>
-                  </div>
-                  <div class="companion-route-pill" id="companion-route-summary" aria-live="polite">
-                    ☁️ Kết nối mặc định qua Cloudflare • 0 Key cá nhân
-                  </div>
-                  <button
-                    type="button"
-                    class="btn btn-secondary btn-sm companion-keys-btn"
-                    id="companion-manage-keys-btn"
-                    aria-expanded="false"
-                    aria-controls="companion-keys-drawer"
-                  >
-                    🔑 Quản lý API Keys
-                  </button>
-
-                  <div class="companion-keys-drawer" id="companion-keys-drawer" aria-hidden="true">
-                    <div class="ai-tutor-keys-header">
-                      <label for="companion-keys-input" class="ai-tutor-keys-label">🔑 Gemini API Keys (cách dấu phẩy)</label>
-                      <span class="ai-tutor-keys-count-badge" id="companion-keys-count">0 API Key</span>
-                    </div>
-                    <textarea
-                      id="companion-keys-input"
-                      class="ai-tutor-keys-textarea"
-                      rows="2"
-                      spellcheck="false"
-                      autocomplete="off"
-                      placeholder="Dán Key cá nhân cách nhau dấu phẩy (AQ.Ab8..., AIzaSy...)"
-                      aria-label="Nhập danh sách Gemini API Key trong Bạn Đồng Hành"
-                    ></textarea>
-                    <div class="ai-tutor-keys-route-status" id="companion-keys-route-status" aria-live="polite">
-                      ☁️ Đường truyền: Mặc định qua máy chủ Cloudflare (0 Key cá nhân).
-                    </div>
-                    <div class="ai-tutor-keys-actions">
-                      <button type="button" class="btn btn-primary btn-sm" id="companion-keys-save-btn">💾 Lưu Key</button>
-                      <button type="button" class="btn btn-secondary btn-sm" id="companion-keys-clear-btn">Xóa</button>
-                      <span class="ai-tutor-keys-status" id="companion-keys-status" aria-live="polite"></span>
+                      <span class="companion-profile-kicker">PHI1001 • TRỢ GIẢNG</span>
+                      <h2 class="companion-profile-title">Cú Phi • Bạn Đồng Hành</h2>
                     </div>
                   </div>
                 </div>
@@ -1201,7 +1165,7 @@
                     🎙️ Luyện vấn đáp Socratic
                   </button>
                   <button type="button" class="companion-mode-btn is-mistake-shortcut" id="companion-review-mistakes-btn">
-                    ❌ Ôn lại <span id="companion-mistakes-count">0</span> câu hay làm sai cùng Cú Phi
+                    ❌ Ôn <span id="companion-mistakes-count">0</span> câu sai cùng Cú Phi
                   </button>
                 </div>
 
@@ -1217,7 +1181,7 @@
                       Đang học cùng Cú Phi: Chương 1 • Mục I
                     </div>
                     <div class="companion-chat-sub" id="companion-context-sub">
-                      Ngữ cảnh chuẩn Giáo trình Bộ GD&amp;ĐT (2021) • Đồng bộ với popup Hỏi Cú Phi
+                      Giáo trình Bộ GD&amp;ĐT (2021)
                     </div>
                   </div>
                   <button type="button" class="btn btn-secondary btn-sm companion-open-lesson-btn" id="companion-open-lesson-btn">
@@ -1625,7 +1589,7 @@
         <div class="ai-tutor-header-info">
           <div class="ai-tutor-avatar cuphi-header-avatar" id="ai-tutor-header-avatar" aria-hidden="true"></div>
           <div class="ai-tutor-title-group">
-            <span class="ai-tutor-title">Cú Phi • Trợ giảng Triết học PHI1001</span>
+            <span class="ai-tutor-title">Cú Phi • Trợ giảng Triết học</span>
             <span class="ai-tutor-context-badge" id="ai-tutor-context-badge">Đang bám sát: Chuyên đề 1</span>
           </div>
         </div>
@@ -1662,39 +1626,9 @@
           <option value="Khoa học Xã hội & Nhân văn">Khoa học Xã hội &amp; Nhân văn</option>
         </select>
         <div class="ai-tutor-subbar-tools">
-          <button type="button" class="ai-tutor-keys-toggle-btn" id="ai-tutor-keys-btn" aria-expanded="false" aria-controls="ai-tutor-keys-drawer" title="Cài đặt danh sách nhiều Gemini API Key">
-            🔑 API Keys
-          </button>
           <button type="button" class="ai-tutor-open-companion-btn" id="ai-tutor-open-companion-btn" title="Chuyển sang trang 6. Bạn Đồng Hành toàn màn hình">
             Mở 6. Bạn Đồng Hành ↗
           </button>
-        </div>
-      </div>
-
-      <div class="ai-tutor-keys-drawer" id="ai-tutor-keys-drawer" aria-hidden="true">
-        <div class="ai-tutor-keys-header">
-          <label for="ai-tutor-keys-input" class="ai-tutor-keys-label">🔑 Danh sách Gemini API Key (cách nhau dấu phẩy)</label>
-          <span class="ai-tutor-keys-count-badge" id="ai-tutor-keys-count">Đang nạp: 0 API Key</span>
-        </div>
-        <textarea
-          id="ai-tutor-keys-input"
-          class="ai-tutor-keys-textarea"
-          rows="2"
-          spellcheck="false"
-          autocomplete="off"
-          placeholder="Dán 1 hoặc nhiều Key cách nhau dấu phẩy (VD: AQ.Ab8..., AIzaSy..., AIzaSy...)"
-          aria-label="Nhập danh sách Gemini API Key cách nhau bởi dấu phẩy"
-        ></textarea>
-        <div class="ai-tutor-keys-route-status" id="ai-tutor-keys-route-status" aria-live="polite">
-          ☁️ Đường truyền: Mặc định qua máy chủ Cloudflare (0 Key cá nhân).
-        </div>
-        <p class="ai-tutor-keys-hint">
-          Key cá nhân chỉ lưu cục bộ trên trình duyệt (<code>localStorage</code>), tự xoay vòng khi chạm hạn mức (429) và tự chuyển sang kết nối trực tiếp khi máy chủ Cloudflare bị chặn vùng. Để trống để dùng Key máy chủ.
-        </p>
-        <div class="ai-tutor-keys-actions">
-          <button type="button" class="btn btn-primary btn-sm" id="ai-tutor-keys-save-btn">💾 Lưu danh sách Key</button>
-          <button type="button" class="btn btn-secondary btn-sm" id="ai-tutor-keys-clear-btn">Xóa Key</button>
-          <span class="ai-tutor-keys-status" id="ai-tutor-keys-status" aria-live="polite"></span>
         </div>
       </div>
 
@@ -1702,13 +1636,13 @@
 
       <div class="ai-tutor-chips" id="ai-tutor-chips" aria-label="Gợi ý câu hỏi nhanh">
         <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi tóm tắt dễ hiểu mục đang học giúp mình nhé">
-          🦉 Cú Phi tóm tắt dễ hiểu mục này
+          🦉 Tóm tắt mục này
         </button>
         <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cho mình ví dụ thực tiễn Việt Nam cho mục đang học">
-          🇻🇳 Cho mình ví dụ thực tiễn Việt Nam
+          🇻🇳 Ví dụ thực tiễn VN
         </button>
         <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi đố mình 1 câu vận dụng để kiểm tra hiểu bài">
-          🎯 Cú Phi đố mình 1 câu vận dụng
+          🎯 Đố 1 câu vận dụng
         </button>
       </div>
 

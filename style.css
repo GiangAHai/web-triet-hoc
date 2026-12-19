@@ -2874,10 +2874,13 @@ ul {
 }
 
 .header-search-input {
+  flex: 1;
+  min-width: 0;
   width: 100%;
+  box-sizing: border-box;
   border: none;
   background: transparent;
-  padding-right: 72px;
+  padding-right: 68px;
   font-size: 0.84rem;
   color: var(--text-main);
   outline: none;
@@ -2889,7 +2892,7 @@ ul {
 
 .header-search-clear-btn {
   position: absolute;
-  right: 0.6rem;
+  right: 10px;
   top: 50%;
   transform: translateY(-50%);
   display: none;
@@ -3784,19 +3787,22 @@ ul {
 /* 11B. Phím tắt Ctrl+K, điều hướng bàn phím & tô sáng <mark> trong Instant Search */
 .header-search-kbd {
   position: absolute;
-  right: 0.7rem;
+  right: 10px;
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
   display: inline-flex;
   align-items: center;
-  padding: 0.12rem 0.42rem;
-  border-radius: 6px;
-  border: 1px solid var(--border-strong);
-  background-color: #FFFFFF;
-  color: var(--text-muted);
+  justify-content: center;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid #e2e8f0;
+  background: #f1f5f9;
+  color: #64748b;
+  font-family: inherit;
   font-size: 0.68rem;
-  font-weight: 700;
+  font-weight: 600;
+  line-height: 1.2;
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -4217,6 +4223,9 @@ ul {
   font-size: 0.89rem;
   font-weight: 800;
   line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .ai-tutor-context-badge {
@@ -4334,12 +4343,12 @@ ul {
 
 .ai-tutor-chips {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.4rem;
-  overflow-x: auto;
+  overflow-x: visible;
   padding: 0.55rem 0.75rem;
   background-color: #FFFFFF;
   border-top: 1px solid var(--border-color);
-  scrollbar-width: thin;
   flex-shrink: 0;
 }
 
@@ -4473,8 +4482,10 @@ ul {
 .ai-tutor-major-bar {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  padding: 0.45rem 0.9rem;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  row-gap: 0.4rem;
+  padding: 0.48rem 0.8rem;
   background-color: #EEF2FF;
   border-bottom: 1px solid #DBEAFE;
   flex-shrink: 0;
@@ -4488,8 +4499,8 @@ ul {
 }
 
 .ai-tutor-major-select {
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 120px;
+  min-width: 115px;
   height: 28px;
   padding: 0 0.5rem;
   border-radius: 7px;
@@ -4498,6 +4509,7 @@ ul {
   font-size: 0.76rem;
   font-weight: 700;
   color: var(--text-main);
+  text-overflow: ellipsis;
   cursor: pointer;
   outline: none;
 }
@@ -7137,170 +7149,8 @@ ul {
 }
 
 /* ==========================================================================
-   18. QUẢN LÝ NHIỀU API KEY, BONG BÓNG THOẠI CÚ PHI & ĐÁNH GIÁ BÀI THI THỬ 45P
+   18. BONG BÓNG THOẠI CÚ PHI & ĐÁNH GIÁ BÀI THI THỬ 45P
    ========================================================================== */
-
-/* 18A. Nút bật & ngăn quản lý Gemini API Keys ngay trong Cú Phi */
-.ai-tutor-keys-toggle-btn {
-  height: 30px;
-  padding: 0 0.55rem;
-  border-radius: 8px;
-  background-color: rgba(255, 255, 255, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  color: #FFFFFF;
-  font-size: 0.72rem;
-  font-weight: 800;
-  white-space: nowrap;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  transition: background-color var(--transition), border-color var(--transition);
-}
-
-.ai-tutor-keys-toggle-btn:hover,
-.ai-tutor-keys-toggle-btn.is-active {
-  background-color: rgba(255, 255, 255, 0.28);
-  border-color: #FFFFFF;
-}
-
-.ai-tutor-keys-toggle-btn.has-custom-keys {
-  background-color: rgba(22, 163, 74, 0.28);
-  border-color: #86EFAC;
-  box-shadow: 0 0 0 1px rgba(134, 239, 172, 0.45);
-}
-
-.ai-tutor-keys-drawer {
-  display: none;
-  background-color: #F8FAFC;
-  border-bottom: 1.5px solid #CBD5E1;
-  padding: 0.75rem 0.9rem;
-  flex-shrink: 0;
-}
-
-.ai-tutor-keys-drawer.is-open {
-  display: flex;
-  flex-direction: column;
-  gap: 0.45rem;
-  animation: fadeInView 0.18s ease-out;
-}
-
-.ai-tutor-keys-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-  flex-wrap: wrap;
-}
-
-.ai-tutor-keys-label {
-  font-size: 0.74rem;
-  font-weight: 800;
-  color: var(--color-primary);
-}
-
-.ai-tutor-keys-count-badge {
-  font-size: 0.7rem;
-  font-weight: 800;
-  padding: 0.16rem 0.52rem;
-  border-radius: 999px;
-  background-color: #E2E8F0;
-  color: #334155;
-  white-space: nowrap;
-}
-
-.ai-tutor-keys-count-badge.has-keys {
-  background-color: #DCFCE7;
-  color: #15803D;
-}
-
-.ai-tutor-keys-textarea {
-  width: 100%;
-  min-height: 56px;
-  max-height: 96px;
-  padding: 0.48rem 0.65rem;
-  border-radius: 9px;
-  border: 1.5px solid #CBD5E1;
-  background-color: #FFFFFF;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 0.76rem;
-  line-height: 1.45;
-  color: var(--text-main);
-  resize: vertical;
-  outline: none;
-}
-
-.ai-tutor-keys-textarea:focus {
-  border-color: var(--color-primary-active);
-}
-
-.ai-tutor-keys-hint {
-  font-size: 0.71rem;
-  color: var(--text-muted);
-  line-height: 1.42;
-}
-
-.ai-tutor-keys-actions {
-  display: flex;
-  align-items: center;
-  gap: 0.45rem;
-  flex-wrap: wrap;
-}
-
-.ai-tutor-keys-status {
-  font-size: 0.72rem;
-  font-weight: 700;
-  color: #15803D;
-}
-
-.ai-tutor-keys-route-status {
-  font-size: 0.71rem;
-  font-weight: 700;
-  line-height: 1.42;
-  padding: 0.36rem 0.55rem;
-  border-radius: 8px;
-  border: 1px solid #CBD5E1;
-  background-color: #FFFFFF;
-  color: #334155;
-}
-
-.ai-tutor-keys-route-status.is-direct {
-  background-color: #ECFDF5;
-  border-color: #6EE7B7;
-  color: #047857;
-}
-
-.ai-tutor-keys-route-status.is-ready {
-  background-color: #EFF6FF;
-  border-color: #93C5FD;
-  color: #1D4ED8;
-}
-
-.ai-tutor-keys-route-status.is-blocked {
-  background-color: #FEF2F2;
-  border-color: #FCA5A5;
-  color: #B91C1C;
-}
-
-.ai-geo-open-keys-btn {
-  margin-top: 0.48rem;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.32rem;
-  padding: 0.36rem 0.72rem;
-  border-radius: 8px;
-  border: 1px solid #2563EB;
-  background-color: #EFF6FF;
-  color: #1D4ED8;
-  font-size: 0.76rem;
-  font-weight: 800;
-  cursor: pointer;
-  transition: background-color var(--transition), transform var(--transition);
-}
-
-.ai-geo-open-keys-btn:hover {
-  background-color: #DBEAFE;
-  transform: translateY(-1px);
-}
 
 /* 18B. Cụm Linh vật Cú Phi & Bong bóng thoại cổ vũ nổi trên màn hình */
 .cuphi-floating-dock {
@@ -7548,28 +7398,6 @@ ul {
   margin-left: auto;
 }
 
-.ai-tutor-major-bar .ai-tutor-keys-toggle-btn {
-  height: 28px;
-  background-color: #FFFFFF;
-  color: var(--color-primary);
-  border-color: #BFDBFE;
-  font-size: 0.72rem;
-}
-
-.ai-tutor-major-bar .ai-tutor-keys-toggle-btn:hover,
-.ai-tutor-major-bar .ai-tutor-keys-toggle-btn.is-active {
-  background-color: #DBEAFE;
-  border-color: var(--color-primary-active);
-  color: var(--color-primary);
-}
-
-.ai-tutor-major-bar .ai-tutor-keys-toggle-btn.has-custom-keys {
-  background-color: #DCFCE7;
-  border-color: #4ADE80;
-  color: #15803D;
-  box-shadow: none;
-}
-
 .ai-tutor-open-companion-btn {
   height: 28px;
   padding: 0 0.58rem;
@@ -7609,8 +7437,7 @@ ul {
 }
 
 .ai-tutor-panel.is-fullscreen .ai-tutor-header,
-.ai-tutor-panel.is-fullscreen .ai-tutor-major-bar,
-.ai-tutor-panel.is-fullscreen .ai-tutor-keys-drawer {
+.ai-tutor-panel.is-fullscreen .ai-tutor-major-bar {
   padding-left: max(1.25rem, calc((100% - 920px) / 2));
   padding-right: max(1.25rem, calc((100% - 920px) / 2));
 }
@@ -7796,61 +7623,6 @@ ul {
   line-height: 1.3;
 }
 
-.companion-route-pill {
-  font-size: 0.72rem;
-  font-weight: 700;
-  line-height: 1.4;
-  padding: 0.4rem 0.6rem;
-  border-radius: 9px;
-  background-color: #FFFFFF;
-  border: 1px solid #CBD5E1;
-  color: #334155;
-}
-
-.companion-route-pill.is-direct {
-  background-color: #ECFDF5;
-  border-color: #6EE7B7;
-  color: #047857;
-}
-
-.companion-route-pill.is-ready {
-  background-color: #EFF6FF;
-  border-color: #93C5FD;
-  color: #1D4ED8;
-}
-
-.companion-route-pill.is-blocked {
-  background-color: #FEF2F2;
-  border-color: #FCA5A5;
-  color: #B91C1C;
-}
-
-.companion-keys-btn {
-  width: 100%;
-  justify-content: center;
-  font-size: 0.78rem;
-  min-height: 34px;
-}
-
-.companion-keys-btn.has-custom-keys {
-  background-color: #DCFCE7;
-  border-color: #4ADE80;
-  color: #15803D;
-}
-
-.companion-keys-drawer {
-  display: none;
-  flex-direction: column;
-  gap: 0.45rem;
-  padding-top: 0.65rem;
-  border-top: 1px dashed #CBD5E1;
-}
-
-.companion-keys-drawer.is-open {
-  display: flex;
-  animation: fadeInView 0.16s ease-out;
-}
-
 .companion-context-box,
 .companion-quick-modes {
   display: flex;
@@ -7883,13 +7655,22 @@ ul {
 .companion-select {
   width: 100%;
   min-height: 36px;
-  padding: 0.35rem 0.55rem;
+  padding: 0.35rem 32px 0.35rem 0.65rem;
   border-radius: 9px;
   border: 1px solid var(--border-strong);
   background-color: #F8FAFC;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  appearance: none;
+  -webkit-appearance: none;
   color: var(--text-main);
   font-size: 0.8rem;
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   outline: none;
   cursor: pointer;
 }
@@ -7924,6 +7705,9 @@ ul {
   background-color: #FFF7ED;
   border-color: #FED7AA;
   color: #9A3412;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .companion-mode-btn.is-mistake-shortcut:hover:not(:disabled) {
