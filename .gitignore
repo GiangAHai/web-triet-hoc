@@ -6,6 +6,7 @@
 
 # Biến môi trường cục bộ & khóa bí mật Wrangler / Cloudflare
 .dev.vars
+.dev.vars.*
 .env
 .env.*
 .wrangler/
