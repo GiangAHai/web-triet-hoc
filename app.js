@@ -285,6 +285,612 @@ const quizAppState = {
   countedAttemptChapters: {}
 };
 
+/* ============================================================================
+   MỤC 7. CÀI ĐẶT: HỆ THỐNG GIAO DIỆN (THEO GIỜ / SÁNG / TỐI), WEB AUDIO API & CÔNG TẮC LUYỆN TẬP
+   Lưu trữ bền vững trong localStorage ("triethoc_user_settings")
+   ============================================================================ */
+const USER_SETTINGS_STORAGE_KEY = "triethoc_user_settings";
+const DEFAULT_USER_SETTINGS = {
+  themeMode: "auto",        // "auto" | "light" | "dark"
+  sfxEnabled: true,         // Tiếng bấm & hiệu ứng đúng/sai (SFX)
+  bgmEnabled: false,        // Nhạc nền học tập (Lo-fi / Mưa nhẹ)
+  bgmVolume: 45,            // 0..100 (%)
+  showFloatingMascot: true, // Hiện linh vật nổi Cú Phi (góc dưới phải) ở mục 1–5
+  instantQuizCheck: false   // Chấm ngay khi chọn đáp án (Tab 1 Trắc nghiệm)
+};
+
+let userSettings = Object.assign({}, DEFAULT_USER_SETTINGS);
+let autoThemeClockTimer = null;
+
+function sanitizeUserSettings(raw) {
+  const src = (raw && typeof raw === "object") ? raw : {};
+  const mode = (src.themeMode === "light" || src.themeMode === "dark" || src.themeMode === "auto")
+    ? src.themeMode
+    : DEFAULT_USER_SETTINGS.themeMode;
+  const volNum = Number(src.bgmVolume);
+  const clampedVol = Number.isFinite(volNum)
+    ? Math.max(0, Math.min(100, Math.round(volNum)))
+    : DEFAULT_USER_SETTINGS.bgmVolume;
+
+  return {
+    themeMode: mode,
+    sfxEnabled: typeof src.sfxEnabled === "boolean" ? src.sfxEnabled : DEFAULT_USER_SETTINGS.sfxEnabled,
+    bgmEnabled: typeof src.bgmEnabled === "boolean" ? src.bgmEnabled : DEFAULT_USER_SETTINGS.bgmEnabled,
+    bgmVolume: clampedVol,
+    showFloatingMascot: typeof src.showFloatingMascot === "boolean"
+      ? src.showFloatingMascot
+      : DEFAULT_USER_SETTINGS.showFloatingMascot,
+    instantQuizCheck: typeof src.instantQuizCheck === "boolean"
+      ? src.instantQuizCheck
+      : DEFAULT_USER_SETTINGS.instantQuizCheck
+  };
+}
+
+function loadUserSettingsFromStorage() {
+  try {
+    const raw = localStorage.getItem(USER_SETTINGS_STORAGE_KEY);
+    if (raw) {
+      userSettings = sanitizeUserSettings(JSON.parse(raw));
+      return userSettings;
+    }
+  } catch (err) {
+    console.warn("[User Settings] Không thể đọc cài đặt từ localStorage:", err);
+  }
+  userSettings = Object.assign({}, DEFAULT_USER_SETTINGS);
+  return userSettings;
+}
+
+function saveUserSettingsToStorage() {
+  userSettings = sanitizeUserSettings(userSettings);
+  try {
+    localStorage.setItem(USER_SETTINGS_STORAGE_KEY, JSON.stringify(userSettings));
+  } catch (err) {
+    console.warn("[User Settings] Không thể lưu cài đặt vào localStorage:", err);
+  }
+}
+
+function resolveEffectiveTheme(mode) {
+  if (mode === "dark") return "dark";
+  if (mode === "light") return "light";
+  const hr = new Date().getHours();
+  return (hr >= 18 || hr < 6) ? "dark" : "light";
+}
+
+function applyThemeFromSettings() {
+  const effectiveTheme = resolveEffectiveTheme(userSettings.themeMode);
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.setAttribute("data-theme", effectiveTheme);
+    document.documentElement.setAttribute("data-theme-mode", userSettings.themeMode);
+    document.documentElement.style.colorScheme = effectiveTheme;
+  }
+
+  if (typeof document !== "undefined") {
+    document.querySelectorAll(".settings-theme-opt[data-theme-mode]").forEach(function (btn) {
+      const btnMode = btn.getAttribute("data-theme-mode");
+      const isSelected = btnMode === userSettings.themeMode;
+      btn.classList.toggle("is-active", isSelected);
+      btn.setAttribute("aria-checked", isSelected ? "true" : "false");
+    });
+
+    const noteEl = document.getElementById("settings-theme-status-note");
+    if (noteEl) {
+      const now = new Date();
+      const timeStr = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
+      if (userSettings.themeMode === "auto") {
+        noteEl.textContent =
+          "Đang áp dụng: Giao diện " + (effectiveTheme === "dark" ? "Tối" : "Sáng") +
+          " theo giờ hệ thống (" + timeStr + " • Tối 18:00 – 05:59, Sáng 06:00 – 17:59). Trang PDF Slide & Giáo trình luôn giữ độ tương phản chuẩn.";
+      } else if (userSettings.themeMode === "dark") {
+        noteEl.textContent =
+          "Đang áp dụng: Giao diện Luôn tối cố định (#0F172A / #1E293B). Trang PDF Slide & Giáo trình giữ nguyên màu sách gốc không đảo màu.";
+      } else {
+        noteEl.textContent =
+          "Đang áp dụng: Giao diện Luôn sáng cố định. Khung xem PDF Slide & Giáo trình giữ độ tương phản chuẩn.";
+      }
+    }
+  }
+  return effectiveTheme;
+}
+
+function startAutoThemeClockWatcher() {
+  if (autoThemeClockTimer !== null) {
+    clearInterval(autoThemeClockTimer);
+  }
+  autoThemeClockTimer = setInterval(function () {
+    if (userSettings.themeMode === "auto") {
+      applyThemeFromSettings();
+    }
+  }, 30000);
+}
+
+// Áp dụng cài đặt giao diện ngay khi nạp module
+loadUserSettingsFromStorage();
+applyThemeFromSettings();
+
+/* Bộ tổng hợp âm thanh SFX & Nhạc nền học tập (Lo-fi / Mưa nhẹ) thuần Web Audio API */
+const studyAudioEngine = {
+  ctx: null,
+  isPlayingBgm: false,
+  hasUserGesture: false,
+  lastClickSfxMs: 0,
+  brownNoiseBuffer: null,
+  bgmMasterGain: null,
+  bgmActiveNodes: [],
+  bgmChordTimer: null,
+  bgmChordIndex: 0
+};
+
+const LOFI_STUDY_CHORDS = [
+  [174.61, 220.00, 261.63, 329.63], // Fmaj7 ấm áp
+  [146.83, 220.00, 261.63, 329.63], // Dm9 êm dịu
+  [130.81, 196.00, 246.94, 293.66], // Cmaj9 nhẹ nhàng
+  [110.00, 196.00, 220.00, 261.63]  // Am7 thư thái
+];
+
+function ensureStudyAudioContextFromGesture() {
+  if (typeof window === "undefined") return null;
+  const AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtxCtor) return null;
+
+  studyAudioEngine.hasUserGesture = true;
+  if (!studyAudioEngine.ctx) {
+    try {
+      studyAudioEngine.ctx = new AudioCtxCtor();
+    } catch (err) {
+      console.warn("[Web Audio] Không thể khởi tạo AudioContext:", err);
+      return null;
+    }
+  }
+  if (studyAudioEngine.ctx && studyAudioEngine.ctx.state === "suspended") {
+    studyAudioEngine.ctx.resume().catch(function () {});
+  }
+  return studyAudioEngine.ctx;
+}
+
+function getTargetBgmLinearGain(volumePct) {
+  const pct = Math.max(0, Math.min(100, Number(volumePct) || 0)) / 100;
+  return Number((Math.pow(pct, 1.35) * 0.34).toFixed(5));
+}
+
+function buildSeamlessBrownNoiseBuffer(ctx) {
+  if (studyAudioEngine.brownNoiseBuffer && studyAudioEngine.brownNoiseBuffer.sampleRate === ctx.sampleRate) {
+    return studyAudioEngine.brownNoiseBuffer;
+  }
+  const durationSec = 5;
+  const sampleRate = ctx.sampleRate;
+  const totalFrames = sampleRate * durationSec;
+  const fadeFrames = Math.floor(sampleRate * 0.35);
+  const buffer = ctx.createBuffer(2, totalFrames, sampleRate);
+
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let lastOut = 0.0;
+    const raw = new Float32Array(totalFrames + fadeFrames);
+    for (let i = 0; i < raw.length; i++) {
+      const white = Math.random() * 2 - 1;
+      lastOut = (lastOut + 0.022 * white) / 1.022;
+      raw[i] = lastOut * 3.1;
+    }
+    for (let i = 0; i < totalFrames; i++) {
+      if (i < fadeFrames) {
+        const alpha = i / fadeFrames;
+        const tailMix = raw[totalFrames + i];
+        data[i] = raw[i] * alpha + tailMix * (1 - alpha);
+      } else {
+        data[i] = raw[i];
+      }
+      if (data[i] > 0.95) data[i] = 0.95;
+      if (data[i] < -0.95) data[i] = -0.95;
+    }
+  }
+
+  studyAudioEngine.brownNoiseBuffer = buffer;
+  return buffer;
+}
+
+function stopStudyBgm(immediate) {
+  if (studyAudioEngine.bgmChordTimer !== null) {
+    clearInterval(studyAudioEngine.bgmChordTimer);
+    studyAudioEngine.bgmChordTimer = null;
+  }
+
+  const ctx = studyAudioEngine.ctx;
+  const master = studyAudioEngine.bgmMasterGain;
+  const nodesToCleanup = studyAudioEngine.bgmActiveNodes.slice();
+  studyAudioEngine.bgmActiveNodes = [];
+  studyAudioEngine.bgmMasterGain = null;
+  studyAudioEngine.isPlayingBgm = false;
+
+  const cleanupNodes = function () {
+    nodesToCleanup.forEach(function (node) {
+      if (!node) return;
+      if (typeof node.stop === "function") {
+        try { node.stop(); } catch (e) {}
+      }
+      if (typeof node.disconnect === "function") {
+        try { node.disconnect(); } catch (e) {}
+      }
+    });
+    if (master && typeof master.disconnect === "function") {
+      try { master.disconnect(); } catch (e) {}
+    }
+  };
+
+  if (ctx && master && !immediate && ctx.state === "running") {
+    try {
+      const now = ctx.currentTime;
+      master.gain.cancelScheduledValues(now);
+      master.gain.setTargetAtTime(0.0001, now, 0.08);
+      setTimeout(cleanupNodes, 280);
+    } catch (e) {
+      cleanupNodes();
+    }
+  } else {
+    cleanupNodes();
+  }
+
+  syncAudioControlsUI();
+}
+
+function startStudyBgmFromGesture() {
+  if (!userSettings.bgmEnabled) {
+    stopStudyBgm(false);
+    return false;
+  }
+  const ctx = ensureStudyAudioContextFromGesture();
+  if (!ctx) return false;
+
+  if (studyAudioEngine.isPlayingBgm && studyAudioEngine.bgmMasterGain) {
+    const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
+    studyAudioEngine.bgmMasterGain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
+    syncAudioControlsUI();
+    return true;
+  }
+
+  stopStudyBgm(true);
+
+  const now = ctx.currentTime;
+  const masterGain = ctx.createGain();
+  masterGain.gain.setValueAtTime(0.0001, now);
+  masterGain.connect(ctx.destination);
+
+  const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
+  masterGain.gain.setTargetAtTime(targetGain, now + 0.02, 0.35);
+
+  const trackedNodes = [];
+
+  // Lớp 1: Tiếng mưa dịu (Brown Noise qua bộ lọc thông thấp ấm + LFO thở tự nhiên)
+  const noiseBuffer = buildSeamlessBrownNoiseBuffer(ctx);
+  const rainSource = ctx.createBufferSource();
+  rainSource.buffer = noiseBuffer;
+  rainSource.loop = true;
+
+  const rainLowpass = ctx.createBiquadFilter();
+  rainLowpass.type = "lowpass";
+  rainLowpass.frequency.setValueAtTime(430, now);
+  rainLowpass.Q.setValueAtTime(0.65, now);
+
+  const rainGain = ctx.createGain();
+  rainGain.gain.setValueAtTime(0.72, now);
+
+  const rainAirFilter = ctx.createBiquadFilter();
+  rainAirFilter.type = "bandpass";
+  rainAirFilter.frequency.setValueAtTime(920, now);
+  rainAirFilter.Q.setValueAtTime(0.85, now);
+
+  const rainAirGain = ctx.createGain();
+  rainAirGain.gain.setValueAtTime(0.14, now);
+
+  const rainBreathLfo = ctx.createOscillator();
+  rainBreathLfo.type = "sine";
+  rainBreathLfo.frequency.setValueAtTime(0.085, now);
+  const rainBreathDepth = ctx.createGain();
+  rainBreathDepth.gain.setValueAtTime(95, now);
+  rainBreathLfo.connect(rainBreathDepth);
+  rainBreathDepth.connect(rainAirFilter.frequency);
+
+  rainSource.connect(rainLowpass);
+  rainLowpass.connect(rainGain);
+  rainGain.connect(masterGain);
+
+  rainSource.connect(rainAirFilter);
+  rainAirFilter.connect(rainAirGain);
+  rainAirGain.connect(masterGain);
+
+  rainSource.start(now);
+  rainBreathLfo.start(now);
+  trackedNodes.push(rainSource, rainBreathLfo, rainLowpass, rainGain, rainAirFilter, rainAirGain, rainBreathDepth);
+
+  // Lớp 2: Tiếng đệm hợp âm Lo-fi ấm rất nhẹ chuyển hợp âm mượt mỗi 9 giây
+  const padFilter = ctx.createBiquadFilter();
+  padFilter.type = "lowpass";
+  padFilter.frequency.setValueAtTime(310, now);
+  padFilter.Q.setValueAtTime(0.5, now);
+
+  const padBusGain = ctx.createGain();
+  padBusGain.gain.setValueAtTime(0.15, now);
+
+  const padSwellerLfo = ctx.createOscillator();
+  padSwellerLfo.type = "sine";
+  padSwellerLfo.frequency.setValueAtTime(0.11, now);
+  const padSwellerDepth = ctx.createGain();
+  padSwellerDepth.gain.setValueAtTime(0.035, now);
+  padSwellerLfo.connect(padSwellerDepth);
+  padSwellerDepth.connect(padBusGain.gain);
+  padSwellerLfo.start(now);
+
+  padFilter.connect(padBusGain);
+  padBusGain.connect(masterGain);
+  trackedNodes.push(padSwellerLfo, padSwellerDepth, padFilter, padBusGain);
+
+  studyAudioEngine.bgmChordIndex = 0;
+  const initialChord = LOFI_STUDY_CHORDS[0];
+  const padOscillators = initialChord.map(function (freq, voiceIdx) {
+    const osc = ctx.createOscillator();
+    osc.type = voiceIdx % 2 === 0 ? "sine" : "triangle";
+    osc.frequency.setValueAtTime(freq, now);
+    osc.detune.setValueAtTime((voiceIdx - 1.5) * 3.5, now);
+
+    const voiceGain = ctx.createGain();
+    voiceGain.gain.setValueAtTime(voiceIdx === 0 ? 0.28 : 0.21, now);
+
+    osc.connect(voiceGain);
+    voiceGain.connect(padFilter);
+    osc.start(now);
+    trackedNodes.push(osc, voiceGain);
+    return osc;
+  });
+
+  studyAudioEngine.bgmChordTimer = setInterval(function () {
+    if (!studyAudioEngine.ctx || !studyAudioEngine.isPlayingBgm) return;
+    studyAudioEngine.bgmChordIndex = (studyAudioEngine.bgmChordIndex + 1) % LOFI_STUDY_CHORDS.length;
+    const nextChord = LOFI_STUDY_CHORDS[studyAudioEngine.bgmChordIndex];
+    const t = studyAudioEngine.ctx.currentTime;
+    padOscillators.forEach(function (osc, idx) {
+      if (osc && nextChord[idx]) {
+        try {
+          osc.frequency.setTargetAtTime(nextChord[idx], t, 1.35);
+        } catch (e) {}
+      }
+    });
+  }, 9000);
+
+  studyAudioEngine.bgmMasterGain = masterGain;
+  studyAudioEngine.bgmActiveNodes = trackedNodes;
+  studyAudioEngine.isPlayingBgm = true;
+  syncAudioControlsUI();
+  return true;
+}
+
+function updateStudyBgmVolume(nextVolumePct) {
+  userSettings.bgmVolume = Math.max(0, Math.min(100, Math.round(Number(nextVolumePct) || 0)));
+  saveUserSettingsToStorage();
+  if (studyAudioEngine.ctx && studyAudioEngine.bgmMasterGain && studyAudioEngine.isPlayingBgm) {
+    const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
+    studyAudioEngine.bgmMasterGain.gain.setTargetAtTime(
+      targetGain,
+      studyAudioEngine.ctx.currentTime,
+      0.06
+    );
+  }
+  syncAudioControlsUI();
+}
+
+function playStudySfx(type) {
+  if (!userSettings.sfxEnabled) return;
+  const ctx = ensureStudyAudioContextFromGesture();
+  if (!ctx) return;
+
+  const nowMs = Date.now();
+  if (type === "click") {
+    if (nowMs - studyAudioEngine.lastClickSfxMs < 40) return;
+    studyAudioEngine.lastClickSfxMs = nowMs;
+
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(560, t);
+    osc.frequency.exponentialRampToValueAtTime(290, t + 0.028);
+
+    gain.gain.setValueAtTime(0.001, t);
+    gain.gain.linearRampToValueAtTime(0.04, t + 0.004);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.03);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.034);
+    return;
+  }
+
+  if (type === "correct") {
+    const t = ctx.currentTime;
+    const notes = [523.25, 659.25, 783.99, 1046.50]; // C5 - E5 - G5 - C6 sáng dịu
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(2800, t);
+    filter.connect(ctx.destination);
+
+    notes.forEach(function (freq, idx) {
+      const startAt = t + idx * 0.052;
+      const dur = idx === notes.length - 1 ? 0.34 : 0.22;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = idx === notes.length - 1 ? "sine" : "triangle";
+      osc.frequency.setValueAtTime(freq, startAt);
+
+      const peak = idx === notes.length - 1 ? 0.055 : 0.072;
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.linearRampToValueAtTime(peak, startAt + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + dur);
+
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(startAt);
+      osc.stop(startAt + dur + 0.02);
+    });
+    return;
+  }
+
+  if (type === "wrong") {
+    const t = ctx.currentTime;
+    const lowFilter = ctx.createBiquadFilter();
+    lowFilter.type = "lowpass";
+    lowFilter.frequency.setValueAtTime(540, t);
+    lowFilter.connect(ctx.destination);
+
+    const tones = [
+      { freq: 174.61, offset: 0, dur: 0.12 },
+      { freq: 138.59, offset: 0.095, dur: 0.20 }
+    ];
+    tones.forEach(function (note) {
+      const startAt = t + note.offset;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(note.freq, startAt);
+
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.linearRampToValueAtTime(0.08, startAt + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, startAt + note.dur);
+
+      osc.connect(gain);
+      gain.connect(lowFilter);
+      osc.start(startAt);
+      osc.stop(startAt + note.dur + 0.02);
+    });
+  }
+}
+
+function syncAudioControlsUI() {
+  if (typeof document === "undefined") return;
+
+  const topbarBtn = document.getElementById("topbar-bgm-toggle-btn");
+  if (topbarBtn) {
+    const isOn = Boolean(userSettings.bgmEnabled);
+    const isPlaying = Boolean(isOn && studyAudioEngine.isPlayingBgm);
+    topbarBtn.classList.toggle("is-active", isOn);
+    topbarBtn.classList.toggle("is-playing", isPlaying);
+    topbarBtn.setAttribute("aria-pressed", isOn ? "true" : "false");
+    topbarBtn.title = isOn
+      ? (isPlaying
+          ? ("Đang phát nhạc nền học tập (" + userSettings.bgmVolume + "%) — Bấm để tắt")
+          : "Nhạc nền đang bật (tự phát ngay sau thao tác click đầu tiên) — Bấm để tắt")
+      : "Nhạc nền học tập (Lo-fi / Mưa nhẹ): Đang tắt — Bấm để bật";
+  }
+
+  const sfxToggle = document.getElementById("setting-sfx-toggle");
+  if (sfxToggle) sfxToggle.checked = Boolean(userSettings.sfxEnabled);
+
+  const bgmToggle = document.getElementById("setting-bgm-toggle");
+  if (bgmToggle) bgmToggle.checked = Boolean(userSettings.bgmEnabled);
+
+  const volSlider = document.getElementById("setting-bgm-volume");
+  if (volSlider && Number(volSlider.value) !== userSettings.bgmVolume) {
+    volSlider.value = String(userSettings.bgmVolume);
+  }
+
+  const volLabel = document.getElementById("setting-bgm-volume-value");
+  if (volLabel) {
+    volLabel.textContent = userSettings.bgmVolume + "%";
+  }
+
+  const hintEl = document.getElementById("setting-bgm-status-hint");
+  if (hintEl) {
+    if (userSettings.bgmEnabled && studyAudioEngine.isPlayingBgm) {
+      hintEl.textContent = "🎵 Đang phát nhạc nền Lo-fi & mưa nhẹ (" + userSettings.bgmVolume + "%). Bạn có thể tắt nhanh từ nút loa trên Topbar.";
+    } else if (userSettings.bgmEnabled && !studyAudioEngine.isPlayingBgm) {
+      hintEl.textContent = "⏳ Nhạc nền đã bật — chạm bất kỳ đâu trên trang để trình duyệt cho phép phát âm thanh.";
+    } else {
+      hintEl.textContent = "💡 Có thể bật/tắt nhanh nhạc nền ở mọi màn hình qua biểu tượng loa trên thanh Topbar góc phải trên.";
+    }
+  }
+}
+
+function syncFloatingMascotVisibility() {
+  if (typeof document === "undefined") return;
+  const aiChatContainer = document.getElementById("ai-chat-container");
+  const isCompanionView = currentActiveViewId === "view-companion";
+  const hideBySetting = !Boolean(userSettings.showFloatingMascot);
+
+  if (aiChatContainer) {
+    aiChatContainer.classList.toggle("is-hidden-for-companion", isCompanionView);
+    aiChatContainer.classList.toggle("is-hidden-by-setting", hideBySetting);
+  }
+
+  if (hideBySetting && (aiTutorState.isOpen || aiTutorState.isFullscreen)) {
+    setAiTutorPanelOpen(false);
+  }
+
+  const mascotToggle = document.getElementById("setting-mascot-toggle");
+  if (mascotToggle) {
+    mascotToggle.checked = Boolean(userSettings.showFloatingMascot);
+  }
+}
+
+function syncQuizBannerModeDesc() {
+  if (typeof document === "undefined") return;
+  const descEl = document.getElementById("quiz-banner-mode-desc");
+  if (descEl) {
+    if (userSettings.instantQuizCheck) {
+      descEl.innerHTML =
+        'Đang bật chế độ <strong>⚡ Chấm ngay khi chọn đáp án</strong>: click chọn A, B, C hoặc D để chấm đúng/sai và lưu kết quả tức thì.';
+    } else {
+      descEl.innerHTML =
+        'Ngay khi ấn <strong>"Kiểm tra"</strong> từng câu trắc nghiệm, kết quả sẽ được lưu tự động vào tài khoản học tập của bạn.';
+    }
+  }
+
+  const instantToggle = document.getElementById("setting-instant-quiz-toggle");
+  if (instantToggle) {
+    instantToggle.checked = Boolean(userSettings.instantQuizCheck);
+  }
+}
+
+function syncSettingsStudentCardUI() {
+  if (typeof document === "undefined") return;
+  const nameEl = document.getElementById("settings-user-name");
+  const emailEl = document.getElementById("settings-user-email");
+  const avatarEl = document.getElementById("settings-user-avatar");
+  const majorEl = document.getElementById("settings-user-major");
+  const progEl = document.getElementById("settings-user-progress");
+  const streakEl = document.getElementById("settings-user-streak");
+
+  if (activeStudentUser) {
+    const displayName = activeStudentUser.displayName || activeStudentUser.email || "Sinh viên";
+    if (nameEl) nameEl.textContent = displayName;
+    if (emailEl) emailEl.textContent = activeStudentUser.email || "";
+    if (avatarEl) {
+      avatarEl.src = activeStudentUser.photoURL || DEFAULT_AVATAR_SVG;
+      avatarEl.onerror = function () {
+        avatarEl.src = DEFAULT_AVATAR_SVG;
+      };
+    }
+  }
+
+  if (majorEl) {
+    majorEl.textContent = "🎓 " + (activeStudentMajor || "Chung (Tất cả ngành)");
+  }
+
+  if (progEl) {
+    const totalLessons = getLessonKeys().length || 10;
+    progEl.textContent = completedLessons.size + " / " + totalLessons + " bài";
+  }
+
+  if (streakEl && typeof getEffectiveStudyStreakDays === "function") {
+    streakEl.textContent = getEffectiveStudyStreakDays() + " ngày";
+  }
+}
+
+function syncAllUserSettingsUI() {
+  applyThemeFromSettings();
+  syncAudioControlsUI();
+  syncFloatingMascotVisibility();
+  syncQuizBannerModeDesc();
+  syncSettingsStudentCardUI();
+}
+
 function escapeHtml(str) {
   return String(str == null ? "" : str)
     .replace(/&/g, "&amp;")
@@ -373,7 +979,8 @@ const VIEW_ID_TO_HASH = {
   "view-practice": "practice",
   "view-roadmap": "roadmap",
   "view-journey": "journey",
-  "view-companion": "companion"
+  "view-companion": "companion",
+  "view-settings": "settings"
 };
 
 function resolveViewIdFromUrlHash(rawHash) {
@@ -395,6 +1002,9 @@ function resolveViewIdFromUrlHash(rawHash) {
   }
   if (clean === "companion" || clean === "ban-dong-hanh" || clean === "cu-phi") {
     return "view-companion";
+  }
+  if (clean === "settings" || clean === "cai-dat" || clean === "caidat") {
+    return "view-settings";
   }
   return "";
 }
@@ -564,10 +1174,7 @@ function switchDashboardView(targetViewId, options) {
     mainCanvas.classList.toggle("is-companion-mode", isCompanionView);
   }
 
-  const aiChatContainer = document.getElementById("ai-chat-container");
-  if (aiChatContainer) {
-    aiChatContainer.classList.toggle("is-hidden-for-companion", isCompanionView);
-  }
+  syncFloatingMascotVisibility();
   if (isCompanionView) {
     if (aiTutorState.isOpen || aiTutorState.isFullscreen) {
       setAiTutorPanelOpen(false);
@@ -575,6 +1182,9 @@ function switchDashboardView(targetViewId, options) {
     syncCompanionWorkspaceUI();
   } else {
     syncCuPhiSpeechBubbleVisibility();
+  }
+  if (targetViewId === "view-settings") {
+    syncAllUserSettingsUI();
   }
 
   const targetHash = VIEW_ID_TO_HASH[targetViewId];
@@ -640,6 +1250,7 @@ function syncStudentIdentityUI(user) {
       guardAvatarEl.src = DEFAULT_AVATAR_SVG;
     };
   }
+  syncSettingsStudentCardUI();
   updateCuPhiSpeechBubble("welcome");
 }
 
@@ -1665,6 +2276,7 @@ function updateProgressCounters() {
   if (heroPercent) heroPercent.textContent = percentLessons + "% (" + doneLessons + "/" + totalLessons + " bài)";
   if (heroBar) heroBar.style.width = percentLessons + "%";
   if (overviewStatLessons) overviewStatLessons.textContent = doneLessons + " / " + totalLessons;
+  syncSettingsStudentCardUI();
 }
 
 /**
@@ -2007,7 +2619,13 @@ function buildQuestionCardMarkup(questionObj, index) {
     );
   }).join("");
 
-  let feedbackBadgeHtml = '<span class="quiz-feedback-status" id="feedback-status-' + escapeHtml(qId) + '">Chọn 1 phương án và ấn "Kiểm tra"</span>';
+  let feedbackBadgeHtml = userSettings.instantQuizCheck
+    ? (currentSelected
+        ? '<span class="quiz-feedback-status" id="feedback-status-' + escapeHtml(qId) + '">Đã chọn phương án ' + escapeHtml(currentSelected) + ' — Ấn "Kiểm tra" hoặc chạm phương án để chấm ngay</span>'
+        : '<span class="quiz-feedback-status" id="feedback-status-' + escapeHtml(qId) + '">⚡ Chọn 1 phương án (A, B, C hoặc D) để chấm đúng/sai ngay</span>')
+    : (currentSelected
+        ? '<span class="quiz-feedback-status" id="feedback-status-' + escapeHtml(qId) + '">Đã chọn phương án ' + escapeHtml(currentSelected) + ' — Ấn "Kiểm tra" để chấm điểm</span>'
+        : '<span class="quiz-feedback-status" id="feedback-status-' + escapeHtml(qId) + '">Chọn 1 phương án và ấn "Kiểm tra"</span>');
   if (isChecked) {
     feedbackBadgeHtml = checkedInfo.isCorrect
       ? '<span class="quiz-feedback-status status-correct" id="feedback-status-' + escapeHtml(qId) + '">✓ Chính xác! Kết quả đã được lưu tự động vào tài khoản của bạn.</span>'
@@ -2052,7 +2670,9 @@ function buildQuestionCardMarkup(questionObj, index) {
         '<div>' +
           (isChecked
             ? '<button type="button" class="btn btn-secondary btn-sm" data-quiz-action="retry-question" data-question-id="' + escapeHtml(qId) + '">Làm lại câu này</button>'
-            : '<button type="button" class="btn btn-primary btn-sm" data-quiz-action="check-answer" data-question-id="' + escapeHtml(qId) + '">Kiểm tra</button>'
+            : ((userSettings.instantQuizCheck && !currentSelected)
+                ? '<span class="quiz-instant-mode-pill">⚡ Chấm ngay khi chọn</span>'
+                : '<button type="button" class="btn btn-primary btn-sm" data-quiz-action="check-answer" data-question-id="' + escapeHtml(qId) + '">Kiểm tra</button>')
           ) +
         '</div>' +
       '</div>' +
@@ -2230,6 +2850,7 @@ async function handleCheckAnswer(questionId) {
   if (!questionObj) return;
 
   const isAnswerCorrect = (chosenOption === questionObj.correctAnswer);
+  playStudySfx(isAnswerCorrect ? "correct" : "wrong");
   quizAppState.checkedResults[questionId] = {
     isCorrect: isAnswerCorrect,
     chosen: chosenOption
@@ -3388,6 +4009,7 @@ function syncCuPhiSpeechBubbleVisibility() {
   const bubbleEl = document.getElementById("cuphi-speech-bubble");
   if (!bubbleEl) return;
   const shouldHide = Boolean(
+    !userSettings.showFloatingMascot ||
     aiTutorState.isOpen ||
     cuPhiSpeechState.dismissed ||
     currentActiveViewId === "view-companion"
@@ -3441,7 +4063,7 @@ function buildCuPhiAssessmentReportHtml(report, options) {
 
   const sourceBadge = report.isFallback
     ? '<span class="academic-badge">📊 Cú Phi phân tích theo Giáo trình</span>'
-    : '<span class="academic-badge" style="background:#EEF2FF;color:#1D4ED8;">✨ Nhận xét chuyên sâu từ Cú Phi AI</span>';
+    : '<span class="academic-badge">✨ Nhận xét chuyên sâu từ Cú Phi AI</span>';
 
   const toListItems = function (arr) {
     return (Array.isArray(arr) ? arr : []).map(function (item) {
@@ -3613,7 +4235,7 @@ function renderTestResultHeroCard(options) {
   }
   if (skipped > 0) {
     segments.push({
-      color: "#E2E8F0",
+      color: "var(--donut-skipped-stroke, #E2E8F0)",
       len: Number(lenSkipped.toFixed(2)),
       offset: Number((-(lenCorrect + lenWrong)).toFixed(2))
     });
@@ -3652,7 +4274,7 @@ function renderTestResultHeroCard(options) {
         '<div class="result-stats-center">' +
           '<div class="result-donut-wrap" role="img" aria-label="Biểu đồ tỷ lệ Đúng ' + correct + ', Sai ' + wrong + ', Bỏ qua ' + skipped + '">' +
             '<svg class="result-donut-svg" viewBox="0 0 176 176">' +
-              '<circle cx="88" cy="88" r="' + radius + '" fill="none" stroke="#F1F5F9" stroke-width="14"></circle>' +
+              '<circle cx="88" cy="88" r="' + radius + '" fill="none" stroke="var(--donut-track-stroke, #F1F5F9)" stroke-width="14"></circle>' +
               arcsSvgHtml +
             '</svg>' +
             '<div class="result-donut-center">' +
@@ -4597,6 +5219,7 @@ async function submitAndGradeMockExam(isAutoTimeout) {
   }
 
   const score10 = Math.round((correctCount / totalCount) * 100) / 10;
+  playStudySfx(score10 >= 5.0 ? "correct" : "wrong");
 
   const runningView = document.getElementById("mock-exam-running-view");
   const resultView = document.getElementById("mock-exam-result-view");
@@ -5727,6 +6350,7 @@ function renderStudyStreakCard() {
 
   if (barEl) barEl.style.width = goalPct + "%";
   if (pctEl) pctEl.textContent = goalPct + "%";
+  syncSettingsStudentCardUI();
   renderCuPhiCompanionWidgets();
 }
 
@@ -5929,6 +6553,7 @@ function syncMajorSelectorsUI(majorValue) {
     const hasOpt = Array.from(sel.options).some(function (opt) { return opt.value === safeVal; });
     sel.value = hasOpt ? safeVal : "Chung (Tất cả ngành)";
   });
+  syncSettingsStudentCardUI();
 }
 
 async function loadStudentMajorForUser(uid) {
@@ -6937,7 +7562,11 @@ function renderAdaptiveQuizDrillSection() {
       ? (checked.isCorrect
           ? '<span class="quiz-feedback-status status-correct">✓ Chính xác! Bạn đã nắm chắc bản chất khái niệm này.</span>'
           : '<span class="quiz-feedback-status status-wrong">✕ Bạn chọn ' + escapeHtml(checked.chosen) + ' — Đáp án đúng là ' + escapeHtml(q.correctAnswer) + '.</span>')
-      : '<span class="quiz-feedback-status">' + (selected ? ('Đã chọn ' + selected + ' — Ấn "Kiểm tra"') : 'Chọn 1 phương án và ấn "Kiểm tra"') + '</span>';
+      : '<span class="quiz-feedback-status">' +
+          (selected
+            ? ('Đã chọn ' + selected + ' — Ấn "Kiểm tra"')
+            : (userSettings.instantQuizCheck ? '⚡ Chọn 1 phương án để chấm đúng/sai ngay' : 'Chọn 1 phương án và ấn "Kiểm tra"')) +
+        '</span>';
 
     const expItemsHtml = optKeys.map(function (k) {
       const reason = q.optionExplanations && q.optionExplanations[k] ? q.optionExplanations[k] : "";
@@ -6959,7 +7588,9 @@ function renderAdaptiveQuizDrillSection() {
           '<div>' +
             (isChecked
               ? '<button type="button" class="btn btn-secondary btn-sm" data-drill-action="retry-question" data-drill-q-id="' + escapeHtml(q.id) + '">Làm lại</button>'
-              : '<button type="button" class="btn btn-primary btn-sm" data-drill-action="check-answer" data-drill-q-id="' + escapeHtml(q.id) + '">Kiểm tra</button>') +
+              : ((userSettings.instantQuizCheck && !selected)
+                  ? '<span class="quiz-instant-mode-pill">⚡ Chấm ngay</span>'
+                  : '<button type="button" class="btn btn-primary btn-sm" data-drill-action="check-answer" data-drill-q-id="' + escapeHtml(q.id) + '">Kiểm tra</button>')) +
           '</div>' +
         '</div>' +
         '<div class="quiz-explanation-panel' + (isChecked ? " is-visible" : "") + '">' +
@@ -8275,8 +8906,8 @@ function renderDiagnosticReviewList() {
     }).join("");
 
     const statusBadge = entry.isCorrect
-      ? '<span class="academic-badge" style="background:#DCFCE7;color:#15803D;">✓ Đúng</span>'
-      : '<span class="academic-badge" style="background:#FEE2E2;color:#B91C1C;">' + (chosen ? ("✕ Sai (Chọn " + escapeHtml(chosen) + ")") : "✕ Bỏ trống") + '</span>';
+      ? '<span class="academic-badge" style="background:var(--color-success-soft);color:var(--color-success);">✓ Đúng</span>'
+      : '<span class="academic-badge" style="background:var(--color-danger-soft);color:var(--color-danger);">' + (chosen ? ("✕ Sai (Chọn " + escapeHtml(chosen) + ")") : "✕ Bỏ trống") + '</span>';
 
     const optExps = q.optionExplanations && typeof q.optionExplanations === "object" ? q.optionExplanations : {};
     const chosenNote = (!entry.isCorrect && chosen && optExps[chosen])
@@ -8498,6 +9129,7 @@ async function submitPlacementDiagnostic(isAutoTimeout) {
   const totalCorrect = ch1Correct + ch2Correct + ch3Correct;
   const totalQuestions = questions.length;
   const score10 = Math.round((totalCorrect / totalQuestions) * 100) / 10;
+  playStudySfx(score10 >= 5.0 ? "correct" : "wrong");
 
   let recommendedLevel = "ch1";
   if (totalCorrect >= 36 && ch1Correct >= 10 && ch2Correct >= 10 && ch3Correct >= 10) {
@@ -9025,6 +9657,11 @@ function bindUIEventListeners() {
         const chosenOptKey = actionBtn.getAttribute("data-option-key");
         quizAppState.selectedAnswers[qId] = chosenOptKey;
         persistQuizSessionForUser();
+
+        if (userSettings.instantQuizCheck) {
+          handleCheckAnswer(qId);
+          return;
+        }
 
         const cardEl = document.getElementById("quiz-card-" + qId);
         if (cardEl) {
@@ -10075,7 +10712,20 @@ function bindUIEventListeners() {
 
       if (action === "select-option") {
         if (adaptiveQuizDrillState.checkedResults[qId]) return;
-        adaptiveQuizDrillState.selectedAnswers[qId] = btn.getAttribute("data-drill-opt") || "";
+        const chosenOpt = btn.getAttribute("data-drill-opt") || "";
+        adaptiveQuizDrillState.selectedAnswers[qId] = chosenOpt;
+        if (userSettings.instantQuizCheck && chosenOpt) {
+          const isInstantDrillRight = chosenOpt === qObj.correctAnswer;
+          playStudySfx(isInstantDrillRight ? "correct" : "wrong");
+          adaptiveQuizDrillState.checkedResults[qId] = {
+            chosen: chosenOpt,
+            isCorrect: isInstantDrillRight
+          };
+          renderAdaptiveQuizDrillSection();
+          updateCuPhiSpeechBubble(isInstantDrillRight ? "correct" : "wrong", { forceShow: true });
+          recordStudyActivityForStreak("quiz", 1);
+          return;
+        }
         renderAdaptiveQuizDrillSection();
       } else if (action === "check-answer") {
         const chosen = adaptiveQuizDrillState.selectedAnswers[qId];
@@ -10084,6 +10734,7 @@ function bindUIEventListeners() {
           return;
         }
         const isDrillRight = chosen === qObj.correctAnswer;
+        playStudySfx(isDrillRight ? "correct" : "wrong");
         adaptiveQuizDrillState.checkedResults[qId] = {
           chosen: chosen,
           isCorrect: isDrillRight
@@ -10345,7 +10996,175 @@ function bindUIEventListeners() {
   }
   if (cuPhiMaterialsChatBtn) {
     cuPhiMaterialsChatBtn.addEventListener("click", function () {
-      setAiTutorPanelOpen(true);
+      if (userSettings.showFloatingMascot) {
+        setAiTutorPanelOpen(true);
+      } else {
+        switchDashboardView("view-companion");
+      }
+    });
+  }
+
+  // 16. Sự kiện Mục 7. Cài đặt, Nút Loa Topbar & Hệ thống Âm thanh Web Audio API
+  function handleGlobalAutoplayUnlock(e) {
+    if (!userSettings.bgmEnabled || studyAudioEngine.isPlayingBgm) return;
+    const target = e && e.target && typeof e.target.closest === "function" ? e.target : null;
+    if (target) {
+      const switchWrap = target.closest(".settings-switch");
+      const isBgmSwitchWrap = Boolean(switchWrap && switchWrap.querySelector("#setting-bgm-toggle"));
+      if (
+        target.closest("#topbar-bgm-toggle-btn") ||
+        target.closest("#setting-bgm-toggle") ||
+        target.closest('label[for="setting-bgm-toggle"]') ||
+        target.closest("#settings-reset-defaults-btn") ||
+        isBgmSwitchWrap
+      ) {
+        return;
+      }
+    }
+    startStudyBgmFromGesture();
+  }
+  document.addEventListener("click", handleGlobalAutoplayUnlock, { passive: true });
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Shift" || e.key === "Control" || e.key === "Alt" || e.key === "Meta") return;
+    handleGlobalAutoplayUnlock(e);
+  }, { passive: true });
+
+  // Hiệu ứng tiếng bấm tinh tế (Click SFX) cho các nút tương tác (trừ nút chấm điểm đã phát hợp âm Đúng/Sai)
+  document.addEventListener("click", function (e) {
+    if (!userSettings.sfxEnabled) return;
+    const target = e && e.target && typeof e.target.closest === "function" ? e.target : null;
+    if (!target) return;
+    const interactiveEl = target.closest("button, .settings-switch input");
+    if (!interactiveEl || interactiveEl.disabled) return;
+
+    const quizAction = interactiveEl.getAttribute("data-quiz-action") || "";
+    const drillAction = interactiveEl.getAttribute("data-drill-action") || "";
+    if (
+      quizAction === "check-answer" ||
+      drillAction === "check-answer" ||
+      (userSettings.instantQuizCheck && (quizAction === "select-option" || drillAction === "select-option")) ||
+      interactiveEl.id === "submit-mock-exam-btn" ||
+      interactiveEl.id === "placement-diag-submit-btn" ||
+      interactiveEl.id === "placement-diag-palette-submit-btn" ||
+      interactiveEl.id === "setting-sfx-toggle"
+    ) {
+      return;
+    }
+    playStudySfx("click");
+  }, { passive: true });
+
+  const topbarBgmBtn = document.getElementById("topbar-bgm-toggle-btn");
+  if (topbarBgmBtn) {
+    topbarBgmBtn.addEventListener("click", function () {
+      userSettings.bgmEnabled = !Boolean(userSettings.bgmEnabled);
+      saveUserSettingsToStorage();
+      if (userSettings.bgmEnabled) {
+        startStudyBgmFromGesture();
+      } else {
+        stopStudyBgm(false);
+      }
+      syncAudioControlsUI();
+    });
+  }
+
+  const themeOptBtns = Array.from(document.querySelectorAll(".settings-theme-opt[data-theme-mode]"));
+  themeOptBtns.forEach(function (themeBtn, idx) {
+    themeBtn.addEventListener("click", function () {
+      const chosenMode = themeBtn.getAttribute("data-theme-mode") || "auto";
+      userSettings.themeMode = chosenMode;
+      saveUserSettingsToStorage();
+      applyThemeFromSettings();
+    });
+    themeBtn.addEventListener("keydown", function (e) {
+      if (e.key !== "ArrowRight" && e.key !== "ArrowDown" && e.key !== "ArrowLeft" && e.key !== "ArrowUp") {
+        return;
+      }
+      e.preventDefault();
+      const step = (e.key === "ArrowRight" || e.key === "ArrowDown") ? 1 : -1;
+      const nextBtn = themeOptBtns[(idx + step + themeOptBtns.length) % themeOptBtns.length];
+      if (nextBtn) {
+        nextBtn.focus();
+        nextBtn.click();
+      }
+    });
+  });
+
+  const sfxToggleInput = document.getElementById("setting-sfx-toggle");
+  if (sfxToggleInput) {
+    sfxToggleInput.addEventListener("change", function () {
+      userSettings.sfxEnabled = Boolean(sfxToggleInput.checked);
+      saveUserSettingsToStorage();
+      syncAudioControlsUI();
+      if (userSettings.sfxEnabled) {
+        playStudySfx("click");
+      }
+    });
+  }
+
+  const bgmToggleInput = document.getElementById("setting-bgm-toggle");
+  if (bgmToggleInput) {
+    bgmToggleInput.addEventListener("change", function () {
+      userSettings.bgmEnabled = Boolean(bgmToggleInput.checked);
+      saveUserSettingsToStorage();
+      if (userSettings.bgmEnabled) {
+        startStudyBgmFromGesture();
+      } else {
+        stopStudyBgm(false);
+      }
+      syncAudioControlsUI();
+    });
+  }
+
+  const bgmVolumeInput = document.getElementById("setting-bgm-volume");
+  if (bgmVolumeInput) {
+    bgmVolumeInput.addEventListener("input", function () {
+      updateStudyBgmVolume(bgmVolumeInput.value);
+    });
+    bgmVolumeInput.addEventListener("change", function () {
+      updateStudyBgmVolume(bgmVolumeInput.value);
+    });
+  }
+
+  const mascotToggleInput = document.getElementById("setting-mascot-toggle");
+  if (mascotToggleInput) {
+    mascotToggleInput.addEventListener("change", function () {
+      userSettings.showFloatingMascot = Boolean(mascotToggleInput.checked);
+      saveUserSettingsToStorage();
+      syncFloatingMascotVisibility();
+      syncCuPhiSpeechBubbleVisibility();
+    });
+  }
+
+  const instantQuizToggleInput = document.getElementById("setting-instant-quiz-toggle");
+  if (instantQuizToggleInput) {
+    instantQuizToggleInput.addEventListener("change", function () {
+      userSettings.instantQuizCheck = Boolean(instantQuizToggleInput.checked);
+      saveUserSettingsToStorage();
+      syncQuizBannerModeDesc();
+      renderQuizView();
+      renderAdaptiveQuizDrillSection();
+    });
+  }
+
+  const resetSettingsBtn = document.getElementById("settings-reset-defaults-btn");
+  if (resetSettingsBtn) {
+    resetSettingsBtn.addEventListener("click", function () {
+      userSettings = Object.assign({}, DEFAULT_USER_SETTINGS);
+      saveUserSettingsToStorage();
+      stopStudyBgm(false);
+      syncAllUserSettingsUI();
+      syncCuPhiSpeechBubbleVisibility();
+      renderQuizView();
+      renderAdaptiveQuizDrillSection();
+      showFriendlyBanner("↻ Đã khôi phục toàn bộ cài đặt về mặc định.", "info", 3200);
+    });
+  }
+
+  const settingsOpenPracticeBtn = document.getElementById("settings-open-practice-btn");
+  if (settingsOpenPracticeBtn) {
+    settingsOpenPracticeBtn.addEventListener("click", function () {
+      switchDashboardView("view-practice");
+      switchPracticeMode("practice-pane-single");
     });
   }
 
@@ -10395,6 +11214,8 @@ function bindUIEventListeners() {
    KHỞI ĐỘNG ỨNG DỤNG & BẢO VỆ TRANG BẰNG FIREBASE AUTH GUARD (./auth.js)
    ============================================================================ */
 document.addEventListener("DOMContentLoaded", function () {
+  startAutoThemeClockWatcher();
+  syncAllUserSettingsUI();
   hydrateCuPhiStaticAvatars();
   updateCuPhiSpeechBubble("welcome");
   renderCuPhiCompanionWidgets();
