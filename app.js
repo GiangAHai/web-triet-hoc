@@ -257,6 +257,14 @@ let notesCacheByLesson = {};
 let lastSavedNotesByLesson = {};
 let noteInputDirtyByLesson = {};
 
+/* Trạng thái Sổ tay ghi chú tổng hợp 10 chuyên đề */
+const masterNotebookState = {
+  searchQuery: "",
+  filterMode: "all", // "all" | "filled"
+  isSyncingRemote: false,
+  updatedAtByLesson: {}
+};
+
 /* Trạng thái Tính năng 6: Chuỗi ngày tự học (Study Streak) & Mục tiêu mỗi ngày */
 let studyStreakState = {
   currentStreak: 0,
@@ -2373,6 +2381,187 @@ function updateProgressCounters() {
   if (heroBar) heroBar.style.width = percentLessons + "%";
   if (overviewStatLessons) overviewStatLessons.textContent = doneLessons + " / " + totalLessons;
   syncSettingsStudentCardUI();
+  renderAchievementBadges();
+}
+
+/**
+ * Bộ 6 Huy hiệu thành tích tự học (Tab 5: Hành trình tự học)
+ * Tính trực tiếp từ dữ liệu thật: completedLessons, getEffectiveStudyStreakDays(), studentProgressMap, mock_exams
+ */
+function computeAchievementBadgesData() {
+  const lessonKeys = getLessonKeys();
+  const doneTotal = completedLessons.size;
+
+  // 1. 🌱 Khởi hành (Hoàn thành chuyên đề đầu tiên)
+  const startDone = Math.min(1, doneTotal);
+  const badgeStartUnlocked = doneTotal >= 1;
+
+  // 2. 🔥 Bền bỉ 7 ngày (Đạt chuỗi 7 ngày tự học liên tiếp — dùng chung đúng 1 hàm getEffectiveStudyStreakDays)
+  const streakDays = getEffectiveStudyStreakDays();
+  const streakClamped = Math.min(7, Math.max(0, streakDays));
+  const badgeStreakUnlocked = streakDays >= 7;
+
+  // 3. 🏛️ Chinh phục Chương 1 (Hoàn thành đủ 2 bài Chương 1)
+  const ch1Keys = lessonKeys.filter(function (k) {
+    return resolveLessonChapterId(k, LESSONS_DATA[k]) === "chuong_1";
+  });
+  const ch1Target = ch1Keys.length > 0 ? ch1Keys.length : 2;
+  const ch1Done = ch1Keys.length > 0
+    ? ch1Keys.filter(function (k) { return completedLessons.has(k); }).length
+    : Array.from(completedLessons).filter(function (k) { return String(k).indexOf("ch1") === 0; }).length;
+  const badgeCh1Unlocked = ch1Done >= ch1Target;
+
+  // 4. ⚖️ Tư duy Biện chứng (Hoàn thành đủ 3 bài Chương 2)
+  const ch2Keys = lessonKeys.filter(function (k) {
+    return resolveLessonChapterId(k, LESSONS_DATA[k]) === "chuong_2";
+  });
+  const ch2Target = ch2Keys.length > 0 ? ch2Keys.length : 3;
+  const ch2Done = ch2Keys.length > 0
+    ? ch2Keys.filter(function (k) { return completedLessons.has(k); }).length
+    : Array.from(completedLessons).filter(function (k) { return String(k).indexOf("ch2") === 0; }).length;
+  const badgeCh2Unlocked = ch2Done >= ch2Target;
+
+  // 5. ✍️ Cây bút Tự luận (Có ít nhất 1 bài tự luận AI đạt >= 8.0)
+  let hasEssayAttempt = false;
+  let bestEssayScore = 0;
+  Object.keys(studentProgressMap || {}).forEach(function (chapId) {
+    const docData = studentProgressMap[chapId];
+    if (!docData || typeof docData !== "object") return;
+    if (
+      typeof docData.highestEssayScore === "number" ||
+      typeof docData.lastEssayScore === "number" ||
+      (Number(docData.essayAttempts) || 0) > 0
+    ) {
+      hasEssayAttempt = true;
+      bestEssayScore = Math.max(
+        bestEssayScore,
+        Number(docData.highestEssayScore) || 0,
+        Number(docData.lastEssayScore) || 0
+      );
+    }
+  });
+  const badgeEssayUnlocked = hasEssayAttempt && bestEssayScore >= 8.0;
+  const essayPct = hasEssayAttempt ? Math.min(100, Math.round((Math.min(8.0, bestEssayScore) / 8.0) * 100)) : 0;
+
+  // 6. 🎓 Sẵn sàng Kỳ thi (Hoàn thành ít nhất 1 đề Thi thử 45 phút đạt >= 7.0)
+  const mockRecords = (Array.isArray(cachedMockExamHistoryRecords) && cachedMockExamHistoryRecords.length > 0)
+    ? cachedMockExamHistoryRecords
+    : (activeStudentUser ? readLocalMockExamHistory(activeStudentUser.uid) : []);
+  const hasMockAttempt = mockRecords.length > 0;
+  let bestMockScore = 0;
+  mockRecords.forEach(function (rec) {
+    if (rec && typeof rec === "object") {
+      bestMockScore = Math.max(bestMockScore, Number(rec.score10) || 0);
+    }
+  });
+  const badgeMockUnlocked = hasMockAttempt && bestMockScore >= 7.0;
+  const mockPct = hasMockAttempt ? Math.min(100, Math.round((Math.min(7.0, bestMockScore) / 7.0) * 100)) : 0;
+
+  return [
+    {
+      id: "khoi_hanh",
+      icon: "🌱",
+      title: "Khởi hành",
+      desc: "Hoàn thành chuyên đề đầu tiên",
+      unlocked: badgeStartUnlocked,
+      pct: badgeStartUnlocked ? 100 : 0,
+      progressLabel: startDone + " / 1 chuyên đề"
+    },
+    {
+      id: "ben_bi_7_ngay",
+      icon: "🔥",
+      title: "Bền bỉ 7 ngày",
+      desc: "Đạt chuỗi 7 ngày tự học liên tiếp",
+      unlocked: badgeStreakUnlocked,
+      pct: Math.min(100, Math.round((streakClamped / 7) * 100)),
+      progressLabel: badgeStreakUnlocked
+        ? ("Chuỗi " + streakDays + " ngày liên tiếp")
+        : (streakClamped + " / 7 ngày liên tiếp")
+    },
+    {
+      id: "chinh_phuc_ch1",
+      icon: "🏛️",
+      title: "Chinh phục Chương 1",
+      desc: "Hoàn thành đủ 2 bài Chương 1",
+      unlocked: badgeCh1Unlocked,
+      pct: Math.min(100, Math.round((Math.min(ch1Target, ch1Done) / ch1Target) * 100)),
+      progressLabel: Math.min(ch1Target, ch1Done) + " / " + ch1Target + " bài Chương 1"
+    },
+    {
+      id: "tu_duy_bien_chung",
+      icon: "⚖️",
+      title: "Tư duy Biện chứng",
+      desc: "Hoàn thành đủ 3 bài Chương 2",
+      unlocked: badgeCh2Unlocked,
+      pct: Math.min(100, Math.round((Math.min(ch2Target, ch2Done) / ch2Target) * 100)),
+      progressLabel: Math.min(ch2Target, ch2Done) + " / " + ch2Target + " bài Chương 2"
+    },
+    {
+      id: "cay_but_tu_luan",
+      icon: "✍️",
+      title: "Cây bút Tự luận",
+      desc: "Có ít nhất 1 bài tự luận AI đạt ≥ 8.0",
+      unlocked: badgeEssayUnlocked,
+      pct: badgeEssayUnlocked ? 100 : essayPct,
+      progressLabel: badgeEssayUnlocked
+        ? ("Kỷ lục: " + bestEssayScore.toFixed(1) + " / 10 (≥ 8.0)")
+        : (hasEssayAttempt ? ("Cao nhất: " + bestEssayScore.toFixed(1) + " / 8.0 điểm") : "Chưa có bài (Yêu cầu ≥ 8.0)")
+    },
+    {
+      id: "san_sang_ky_thi",
+      icon: "🎓",
+      title: "Sẵn sàng Kỳ thi",
+      desc: "Hoàn thành ít nhất 1 đề Thi thử 45 phút đạt ≥ 7.0",
+      unlocked: badgeMockUnlocked,
+      pct: badgeMockUnlocked ? 100 : mockPct,
+      progressLabel: badgeMockUnlocked
+        ? ("Kỷ lục: " + bestMockScore.toFixed(1) + " / 10 (≥ 7.0)")
+        : (hasMockAttempt ? ("Cao nhất: " + bestMockScore.toFixed(1) + " / 7.0 điểm") : "0 / 1 đề đạt ≥ 7.0")
+    }
+  ];
+}
+
+function renderAchievementBadges() {
+  const gridEl = document.getElementById("journey-badges-grid");
+  const summaryPillEl = document.getElementById("journey-badges-summary-pill");
+  if (!gridEl) return;
+
+  const badges = computeAchievementBadgesData();
+  const unlockedCount = badges.filter(function (b) { return b.unlocked; }).length;
+
+  if (summaryPillEl) {
+    summaryPillEl.textContent = "Đã đạt " + unlockedCount + " / " + badges.length + " huy hiệu";
+  }
+
+  gridEl.innerHTML = badges.map(function (b) {
+    const stateClass = b.unlocked ? "is-unlocked" : "is-locked";
+    const stateText = b.unlocked ? "✓ Đã đạt" : "Chưa đạt";
+    const safePct = Math.max(0, Math.min(100, Number(b.pct) || 0));
+
+    return (
+      '<article class="achievement-badge-card ' + stateClass + '" role="listitem" data-badge-id="' + escapeHtml(b.id) + '">' +
+        '<div class="achievement-badge-top">' +
+          '<div class="achievement-badge-heading-group">' +
+            '<span class="achievement-badge-icon" aria-hidden="true">' + b.icon + '</span>' +
+            '<div>' +
+              '<h4 class="achievement-badge-name">' + escapeHtml(b.title) + '</h4>' +
+              '<p class="achievement-badge-desc">' + escapeHtml(b.desc) + '</p>' +
+            '</div>' +
+          '</div>' +
+          '<span class="achievement-badge-state-pill ' + stateClass + '">' + stateText + '</span>' +
+        '</div>' +
+        '<div class="achievement-badge-progress">' +
+          '<div class="achievement-badge-progress-meta">' +
+            '<span>' + escapeHtml(b.progressLabel) + '</span>' +
+            '<span>' + safePct + '%</span>' +
+          '</div>' +
+          '<div class="achievement-badge-bar-track" aria-hidden="true">' +
+            '<div class="achievement-badge-bar-fill" style="width:' + safePct + '%;"></div>' +
+          '</div>' +
+        '</div>' +
+      '</article>'
+    );
+  }).join("");
 }
 
 /**
@@ -2490,6 +2679,7 @@ function renderLearningJourneyView() {
   if (overviewGpaEl) overviewGpaEl.textContent = gpa;
   if (overviewAttemptsEl) overviewAttemptsEl.textContent = totalAttempts + " bài";
   if (overviewLessonsEl) overviewLessonsEl.textContent = completedLessons.size + " / " + totalLessons;
+  renderAchievementBadges();
 }
 
 /* ============================================================================
@@ -4739,6 +4929,7 @@ function renderMockExamHistoryListUI(records) {
   if (!listEl) return;
 
   cachedMockExamHistoryRecords = Array.isArray(records) ? records.slice(0, 10) : [];
+  renderAchievementBadges();
 
   if (cachedMockExamHistoryRecords.length === 0) {
     listEl.textContent = "Chưa có bài thi thử nào được lưu.";
@@ -4905,7 +5096,7 @@ async function loadMockExamHistoryFromFirestore() {
 
   try {
     const colRef = collection(db, "users", uid, "mock_exams");
-    const q = query(colRef, orderBy("createdAtClientISO", "desc"), limit(5));
+    const q = query(colRef, orderBy("createdAtClientISO", "desc"), limit(10));
     const snap = await getDocs(q);
 
     const mergedByKey = {};
@@ -5830,6 +6021,303 @@ async function savePersonalNoteForCurrentLesson(isManualClick) {
   }
 }
 
+/* ---------- Sổ tay ghi chú tổng hợp 10 chuyên đề (Modal + Tìm kiếm + Xuất .txt) ---------- */
+function getEffectiveNoteContentForLesson(lessonId) {
+  if (!lessonId) return "";
+  if (lessonId === currentLessonId && noteInputDirtyByLesson[lessonId]) {
+    const liveTextarea = document.getElementById("lesson-personal-note-input");
+    if (liveTextarea) {
+      return String(liveTextarea.value || "");
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(notesCacheByLesson, lessonId)) {
+    return String(notesCacheByLesson[lessonId] || "");
+  }
+  if (activeStudentUser) {
+    try {
+      const localVal = localStorage.getItem(getNoteStorageKey(activeStudentUser.uid, lessonId)) || "";
+      notesCacheByLesson[lessonId] = localVal;
+      return localVal;
+    } catch (e) {}
+  }
+  return "";
+}
+
+function hydrateLocalNotesForAllLessons() {
+  if (!activeStudentUser) return;
+  const uid = activeStudentUser.uid;
+  getLessonKeys().forEach(function (lessonId) {
+    if (!Object.prototype.hasOwnProperty.call(notesCacheByLesson, lessonId)) {
+      try {
+        notesCacheByLesson[lessonId] = localStorage.getItem(getNoteStorageKey(uid, lessonId)) || "";
+      } catch (e) {
+        notesCacheByLesson[lessonId] = "";
+      }
+    }
+  });
+}
+
+async function syncAllPersonalNotesFromFirestore() {
+  if (!activeStudentUser || masterNotebookState.isSyncingRemote) return;
+  const uid = activeStudentUser.uid;
+  const syncHintEl = document.getElementById("master-notebook-sync-hint");
+
+  if (currentLessonId && noteInputDirtyByLesson[currentLessonId]) {
+    await savePersonalNoteForCurrentLesson(false);
+  }
+
+  hydrateLocalNotesForAllLessons();
+  if (!db) return;
+
+  masterNotebookState.isSyncingRemote = true;
+  if (syncHintEl) {
+    syncHintEl.textContent = "⏳ Đang đồng bộ ghi chú 10 chuyên đề từ đám mây...";
+  }
+
+  try {
+    const notesColRef = collection(db, "users", uid, "notes");
+    const snap = await getDocs(notesColRef);
+    snap.forEach(function (docSnap) {
+      const lessonId = docSnap.id;
+      const data = docSnap.data() || {};
+      const remoteContent = typeof data.content === "string" ? data.content : "";
+      if (data.updatedAtClientISO) {
+        masterNotebookState.updatedAtByLesson[lessonId] = String(data.updatedAtClientISO);
+      }
+      if (!noteInputDirtyByLesson[lessonId]) {
+        notesCacheByLesson[lessonId] = remoteContent;
+        lastSavedNotesByLesson[lessonId] = remoteContent;
+        try {
+          localStorage.setItem(getNoteStorageKey(uid, lessonId), remoteContent);
+        } catch (e) {}
+      }
+    });
+    if (syncHintEl) {
+      syncHintEl.textContent = "✓ Đã đồng bộ toàn bộ ghi chú từ bộ nhớ & tài khoản đám mây";
+    }
+  } catch (err) {
+    console.error("[Master Notebook] Không thể tải danh sách ghi chú từ Firestore:", err);
+    if (syncHintEl) {
+      syncHintEl.textContent = "✓ Đang hiển thị ghi chú lưu trên thiết bị (sẽ đồng bộ khi có mạng)";
+    }
+  } finally {
+    masterNotebookState.isSyncingRemote = false;
+    renderMasterNotebookModalList();
+  }
+}
+
+function renderMasterNotebookModalList() {
+  const listEl = document.getElementById("master-notebook-list");
+  const countPillEl = document.getElementById("master-notebook-count-pill");
+  const filterAllBtn = document.getElementById("notebook-filter-all-btn");
+  const filterFilledBtn = document.getElementById("notebook-filter-filled-btn");
+  const clearBtn = document.getElementById("master-notebook-search-clear-btn");
+  if (!listEl) return;
+
+  const lessonKeys = getLessonKeys();
+  const totalLessons = lessonKeys.length || 10;
+  const rawQuery = String(masterNotebookState.searchQuery || "").trim();
+  const qLower = rawQuery.toLowerCase();
+  const qNorm = normalizeSearchText(rawQuery);
+
+  if (clearBtn) {
+    clearBtn.hidden = rawQuery.length === 0;
+  }
+
+  const allEntries = lessonKeys.map(function (lessonId, idx) {
+    const lesson = LESSONS_DATA[lessonId] || {};
+    const content = getEffectiveNoteContentForLesson(lessonId);
+    const trimmedContent = content.trim();
+    const hasNote = trimmedContent.length > 0;
+    const badge = lesson.badge || ("Chuyên đề " + (idx + 1));
+    const title = lesson.title || lessonId;
+    const updatedIso = masterNotebookState.updatedAtByLesson[lessonId] || "";
+    return {
+      lessonId: lessonId,
+      indexNum: idx + 1,
+      badge: badge,
+      title: title,
+      content: content,
+      trimmedContent: trimmedContent,
+      hasNote: hasNote,
+      updatedIso: updatedIso
+    };
+  });
+
+  const filledCount = allEntries.filter(function (item) { return item.hasNote; }).length;
+
+  if (countPillEl) {
+    countPillEl.textContent = "Đã ghi chú: " + filledCount + " / " + totalLessons;
+  }
+  if (filterAllBtn) {
+    filterAllBtn.textContent = "Tất cả (" + totalLessons + ")";
+    filterAllBtn.classList.toggle("is-active", masterNotebookState.filterMode === "all");
+  }
+  if (filterFilledBtn) {
+    filterFilledBtn.textContent = "Có ghi chú (" + filledCount + ")";
+    filterFilledBtn.classList.toggle("is-active", masterNotebookState.filterMode === "filled");
+  }
+
+  const visibleEntries = allEntries.filter(function (item) {
+    if (masterNotebookState.filterMode === "filled" && !item.hasNote) {
+      return false;
+    }
+    if (!rawQuery) return true;
+    const combinedLower = (item.badge + " " + item.title + " " + item.trimmedContent).toLowerCase();
+    const combinedNorm = normalizeSearchText(combinedLower);
+    return combinedLower.indexOf(qLower) !== -1 || (qNorm.length > 0 && combinedNorm.indexOf(qNorm) !== -1);
+  });
+
+  if (visibleEntries.length === 0) {
+    const emptyMsg = rawQuery
+      ? ('Không tìm thấy chuyên đề hoặc nội dung ghi chú nào khớp với "<strong>' + escapeHtml(rawQuery) + '</strong>".')
+      : "Bạn chưa lưu ghi chú cá nhân nào. Hãy chọn tab \"Tất cả\" hoặc mở một chuyên đề bất kỳ để ghi lại ý chính!";
+    listEl.innerHTML = '<div class="notebook-empty-state">' + emptyMsg + '</div>';
+    return;
+  }
+
+  listEl.innerHTML = visibleEntries.map(function (item) {
+    const titleHtml = rawQuery
+      ? highlightSearchMatchSafe(item.title, rawQuery)
+      : escapeHtml(item.title);
+    const badgeHtml = rawQuery
+      ? highlightSearchMatchSafe(item.badge, rawQuery)
+      : escapeHtml(item.badge);
+
+    if (!item.hasNote) {
+      return (
+        '<article class="notebook-entry-card is-empty-note" data-notebook-lesson="' + escapeHtml(item.lessonId) + '">' +
+          '<div class="notebook-entry-head">' +
+            '<div class="notebook-entry-title-wrap">' +
+              '<span class="academic-badge">' + badgeHtml + '</span>' +
+              '<span class="notebook-entry-title">' + titleHtml + '</span>' +
+            '</div>' +
+            '<button type="button" class="btn btn-secondary btn-sm" data-notebook-jump-lesson="' + escapeHtml(item.lessonId) + '">' +
+              '✎ Mở chuyên đề để ghi chú' +
+            '</button>' +
+          '</div>' +
+        '</article>'
+      );
+    }
+
+    const contentHtml = rawQuery
+      ? highlightSearchMatchSafe(item.trimmedContent, rawQuery)
+      : escapeHtml(item.trimmedContent);
+    const wordCount = item.trimmedContent.split(/\s+/).filter(Boolean).length;
+    const updatedLabel = item.updatedIso
+      ? (" • Cập nhật: " + new Date(item.updatedIso).toLocaleString("vi-VN"))
+      : "";
+
+    return (
+      '<article class="notebook-entry-card has-note" data-notebook-lesson="' + escapeHtml(item.lessonId) + '">' +
+        '<div class="notebook-entry-head">' +
+          '<div class="notebook-entry-title-wrap">' +
+            '<span class="academic-badge">' + badgeHtml + '</span>' +
+            '<h4 class="notebook-entry-title">' + titleHtml + '</h4>' +
+          '</div>' +
+          '<button type="button" class="btn btn-secondary btn-sm" data-notebook-jump-lesson="' + escapeHtml(item.lessonId) + '">' +
+            '✎ Mở chuyên đề để sửa' +
+          '</button>' +
+        '</div>' +
+        '<div class="notebook-entry-content">' + contentHtml + '</div>' +
+        '<div class="notebook-entry-meta">' +
+          '<span>' + wordCount + ' từ • ' + item.trimmedContent.length + ' ký tự' + escapeHtml(updatedLabel) + '</span>' +
+          '<span>Chuyên đề ' + item.indexNum + '/' + totalLessons + '</span>' +
+        '</div>' +
+      '</article>'
+    );
+  }).join("");
+}
+
+function openMasterNotebookModal() {
+  hydrateLocalNotesForAllLessons();
+  renderMasterNotebookModalList();
+  openSupportModal("master-notebook-modal", "master-notebook-search-input");
+  syncAllPersonalNotesFromFirestore();
+}
+
+function handleJumpToLessonNoteFromNotebook(lessonId) {
+  if (!lessonId || !LESSONS_DATA[lessonId]) return;
+  closeSupportModal(true);
+
+  attemptOpenLesson(lessonId, {
+    switchView: true,
+    onAfterOpen: function () {
+      setTimeout(function () {
+        const notesCardEl = document.getElementById("personal-notes-card");
+        const noteTextareaEl = document.getElementById("lesson-personal-note-input");
+        if (notesCardEl) {
+          notesCardEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        if (noteTextareaEl) {
+          noteTextareaEl.focus({ preventScroll: true });
+        }
+      }, 90);
+    }
+  });
+}
+
+async function downloadAllPersonalNotesAsTxt() {
+  if (currentLessonId && noteInputDirtyByLesson[currentLessonId]) {
+    await savePersonalNoteForCurrentLesson(false);
+  }
+  hydrateLocalNotesForAllLessons();
+
+  const lessonKeys = getLessonKeys();
+  const totalLessons = lessonKeys.length || 10;
+  const studentName = (activeStudentUser && (activeStudentUser.displayName || activeStudentUser.email)) || "Sinh viên";
+  const studentEmail = (activeStudentUser && activeStudentUser.email) ? (" (" + activeStudentUser.email + ")") : "";
+  const now = new Date();
+  const exportedAt = now.toLocaleString("vi-VN");
+  const dateSlug = getLocalDateYYYYMMDD(now);
+
+  let filledCount = 0;
+  const sections = lessonKeys.map(function (lessonId, idx) {
+    const lesson = LESSONS_DATA[lessonId] || {};
+    const badge = lesson.badge || ("Chuyên đề " + (idx + 1));
+    const title = lesson.title || lessonId;
+    const content = getEffectiveNoteContentForLesson(lessonId).trim();
+    if (content.length > 0) filledCount += 1;
+
+    return [
+      "------------------------------------------------------------------------",
+      "[" + (idx + 1) + "/" + totalLessons + "] " + badge + " — " + title,
+      "------------------------------------------------------------------------",
+      content.length > 0 ? content : "(Chưa có ghi chú cá nhân cho chuyên đề này)",
+      ""
+    ].join("\r\n");
+  });
+
+  const headerLines = [
+    "========================================================================",
+    "SỔ TAY GHI CHÚ HỌC TẬP — TRIẾT HỌC MÁC - LÊNIN (PHI1001)",
+    "Học viên: " + studentName + studentEmail,
+    "Chuyên ngành: " + (activeStudentMajor || "Chung (Tất cả ngành)"),
+    "Thời gian xuất: " + exportedAt + " • Đã ghi chú: " + filledCount + "/" + totalLessons + " chuyên đề",
+    "========================================================================",
+    ""
+  ].join("\r\n");
+
+  const fullText = "\uFEFF" + headerLines + sections.join("\r\n");
+  const blob = new Blob([fullText], { type: "text/plain;charset=utf-8" });
+  const blobUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = blobUrl;
+  link.download = "So_Tay_Ghi_Chu_PHI1001_" + dateSlug + ".txt";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(function () {
+    URL.revokeObjectURL(blobUrl);
+  }, 1000);
+
+  showFriendlyBanner(
+    "✓ Đã tải xuống Sổ tay ghi chú (.txt) gồm " + filledCount + "/" + totalLessons + " chuyên đề đã ghi chú!",
+    "success",
+    4500
+  );
+}
+
 
 /* ============================================================================
    TÍNH NĂNG 5: THANH TÌM KIẾM NHANH KHÁI NIỆM (INSTANT SEARCH) TRÊN HEADER
@@ -6371,6 +6859,7 @@ function renderMonthlyActivityHeatmap() {
       detailEl.textContent = "Di chuột hoặc chạm vào ô ngày để xem chi tiết số hoạt động học tập.";
     }
   }
+  renderDailyCheckinStrip();
 }
 
 function getEffectiveStudyStreakDays() {
@@ -6447,8 +6936,138 @@ function renderStudyStreakCard() {
 
   if (barEl) barEl.style.width = goalPct + "%";
   if (pctEl) pctEl.textContent = goalPct + "%";
+  renderDailyCheckinStrip();
+  renderAchievementBadges();
   syncSettingsStudentCardUI();
   renderCuPhiCompanionWidgets();
+}
+
+function hasCheckedInToday() {
+  const todayStr = getLocalDateYYYYMMDD();
+  const mapCount = (dailyActivityMap && typeof dailyActivityMap === "object")
+    ? (Number(dailyActivityMap[todayStr]) || 0)
+    : 0;
+  const stateActions = (studyStreakState && studyStreakState.todayDate === todayStr)
+    ? (Number(studyStreakState.todayActions) || 0)
+    : 0;
+  const lastIsToday = Boolean(studyStreakState && studyStreakState.lastStudyDate === todayStr);
+  return mapCount >= 1 || stateActions >= 1 || lastIsToday;
+}
+
+function renderDailyCheckinStrip() {
+  const monthEl = document.getElementById("checkin-cal-month");
+  const dayEl = document.getElementById("checkin-cal-day");
+  const weekdayEl = document.getElementById("checkin-cal-weekday");
+  const stampEl = document.getElementById("checkin-ink-stamp");
+  const descEl = document.getElementById("checkin-today-desc");
+  const btnEl = document.getElementById("checkin-today-btn");
+  const pillEl = document.getElementById("checkin-7day-pill");
+  const lineFillEl = document.getElementById("checkin-7day-line-fill");
+  const nodesWrapEl = document.getElementById("checkin-7day-nodes");
+
+  const now = new Date();
+  const todayStr = getLocalDateYYYYMMDD(now);
+  const weekdayNames = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"];
+
+  if (monthEl) {
+    monthEl.textContent = "THÁNG " + String(now.getMonth() + 1).padStart(2, "0");
+  }
+  if (dayEl) {
+    dayEl.textContent = String(now.getDate()).padStart(2, "0");
+  }
+  if (weekdayEl) {
+    weekdayEl.textContent = weekdayNames[now.getDay()];
+  }
+
+  const isCheckedIn = hasCheckedInToday();
+  // Dùng chung đúng 1 hàm tính Streak duy nhất trên toàn app: getEffectiveStudyStreakDays()
+  const streakDays = getEffectiveStudyStreakDays();
+  const reachedMilestones = Math.min(7, Math.max(0, streakDays));
+
+  if (stampEl) {
+    stampEl.classList.toggle("is-stamped", isCheckedIn);
+    stampEl.textContent = "ĐÃ ĐIỂM DANH";
+    stampEl.setAttribute(
+      "aria-label",
+      isCheckedIn ? "Trạng thái hôm nay: Đã điểm danh" : "Trạng thái hôm nay: Chưa điểm danh"
+    );
+  }
+
+  if (descEl) {
+    if (isCheckedIn) {
+      const todayCount = Math.max(
+        1,
+        Number(dailyActivityMap && dailyActivityMap[todayStr]) || 0,
+        (studyStreakState && studyStreakState.todayDate === todayStr) ? (Number(studyStreakState.todayActions) || 0) : 0
+      );
+      descEl.textContent = "Đã đóng dấu chuyên cần hôm nay (" + todayCount + " hoạt động học tập được ghi nhận).";
+    } else {
+      descEl.textContent = "Hoàn thành ≥ 1 hoạt động học tập hoặc bấm nút bên dưới để đóng dấu chuyên cần.";
+    }
+  }
+
+  if (btnEl) {
+    if (isCheckedIn) {
+      btnEl.disabled = true;
+      btnEl.className = "btn btn-sm checkin-action-btn is-checked-in";
+      btnEl.textContent = "✓ Đã điểm danh hôm nay";
+    } else {
+      btnEl.disabled = false;
+      btnEl.className = "btn btn-primary btn-sm checkin-action-btn";
+      btnEl.textContent = "✓ Điểm danh hôm nay";
+    }
+  }
+
+  if (pillEl) {
+    if (streakDays >= 7) {
+      pillEl.textContent = "7 / 7 mốc • Chuỗi " + streakDays + " ngày 🔥";
+      pillEl.className = "checkin-7day-pill is-complete";
+    } else {
+      pillEl.textContent = reachedMilestones + " / 7 ngày";
+      pillEl.className = "checkin-7day-pill";
+    }
+  }
+
+  if (lineFillEl) {
+    const linePct = reachedMilestones <= 1
+      ? 0
+      : Math.min(100, Math.round(((reachedMilestones - 1) / 6) * 100));
+    lineFillEl.style.width = linePct + "%";
+  }
+
+  if (nodesWrapEl) {
+    nodesWrapEl.querySelectorAll("[data-streak-milestone]").forEach(function (nodeEl) {
+      const milestoneNum = Number(nodeEl.getAttribute("data-streak-milestone")) || 0;
+      const isReached = milestoneNum > 0 && milestoneNum <= reachedMilestones;
+      const isNextTarget = !isCheckedIn && milestoneNum === reachedMilestones + 1 && reachedMilestones < 7;
+      nodeEl.classList.toggle("is-reached", isReached);
+      nodeEl.classList.toggle("is-next-target", isNextTarget);
+    });
+  }
+}
+
+async function handleManualDailyCheckIn() {
+  if (!activeStudentUser) return;
+  if (hasCheckedInToday()) {
+    renderDailyCheckinStrip();
+    showFriendlyBanner("✓ Hôm nay bạn đã đóng dấu điểm danh rồi!", "info", 3500);
+    return;
+  }
+
+  const btnEl = document.getElementById("checkin-today-btn");
+  if (btnEl) btnEl.disabled = true;
+
+  playStudySfx("correct");
+  await recordStudyActivityForStreak("checkin", 1);
+  renderDailyCheckinStrip();
+  renderAchievementBadges();
+
+  const currentStreak = getEffectiveStudyStreakDays();
+  showFriendlyBanner(
+    "✓ Đã đóng dấu điểm danh hôm nay! Chuỗi tự học hiện tại: " + currentStreak + " ngày liên tiếp.",
+    "success",
+    4500
+  );
 }
 
 async function loadStudyStreakForUser(uid) {
@@ -10717,7 +11336,11 @@ function bindUIEventListeners() {
       if (!activeStudentUser) return;
       studentProgressMap = await fetchStudentProgress(activeStudentUser.uid);
       hydrateCompletedLessonsFromProgress(studentProgressMap);
-      await loadProgressionStateForUser(activeStudentUser.uid);
+      await Promise.all([
+        loadProgressionStateForUser(activeStudentUser.uid),
+        loadStudyStreakForUser(activeStudentUser.uid),
+        loadMockExamHistoryFromFirestore()
+      ]);
       refreshProgressionUI();
       updateProgressCounters();
       renderLearningJourneyView();
@@ -12583,6 +13206,64 @@ function bindUIEventListeners() {
     celebrationCloseBtn.addEventListener("click", closeChapterUnlockCelebration);
   }
 
+  // Điểm danh đóng dấu hôm nay (Tab 1) & Sổ tay ghi chú tổng hợp 10 chuyên đề
+  const checkinTodayBtn = document.getElementById("checkin-today-btn");
+  if (checkinTodayBtn) {
+    checkinTodayBtn.addEventListener("click", handleManualDailyCheckIn);
+  }
+
+  const overviewOpenNotebookBtn = document.getElementById("overview-open-notebook-btn");
+  if (overviewOpenNotebookBtn) {
+    overviewOpenNotebookBtn.addEventListener("click", openMasterNotebookModal);
+  }
+
+  const materialsOpenNotebookBtn = document.getElementById("materials-open-notebook-btn");
+  if (materialsOpenNotebookBtn) {
+    materialsOpenNotebookBtn.addEventListener("click", openMasterNotebookModal);
+  }
+
+  const notebookSearchInput = document.getElementById("master-notebook-search-input");
+  const notebookSearchClearBtn = document.getElementById("master-notebook-search-clear-btn");
+  if (notebookSearchInput) {
+    notebookSearchInput.addEventListener("input", function () {
+      masterNotebookState.searchQuery = notebookSearchInput.value;
+      renderMasterNotebookModalList();
+    });
+  }
+  if (notebookSearchClearBtn && notebookSearchInput) {
+    notebookSearchClearBtn.addEventListener("click", function () {
+      notebookSearchInput.value = "";
+      masterNotebookState.searchQuery = "";
+      renderMasterNotebookModalList();
+      notebookSearchInput.focus();
+    });
+  }
+
+  document.querySelectorAll("[data-notebook-filter]").forEach(function (filterBtn) {
+    filterBtn.addEventListener("click", function () {
+      const nextFilter = filterBtn.getAttribute("data-notebook-filter") === "filled" ? "filled" : "all";
+      masterNotebookState.filterMode = nextFilter;
+      renderMasterNotebookModalList();
+    });
+  });
+
+  const notebookListEl = document.getElementById("master-notebook-list");
+  if (notebookListEl) {
+    notebookListEl.addEventListener("click", function (e) {
+      const jumpBtn = e.target.closest("[data-notebook-jump-lesson]");
+      if (!jumpBtn) return;
+      const targetLessonId = jumpBtn.getAttribute("data-notebook-jump-lesson");
+      if (targetLessonId) {
+        handleJumpToLessonNoteFromNotebook(targetLessonId);
+      }
+    });
+  }
+
+  const notebookDownloadBtn = document.getElementById("master-notebook-download-btn");
+  if (notebookDownloadBtn) {
+    notebookDownloadBtn.addEventListener("click", downloadAllPersonalNotesAsTxt);
+  }
+
 }
 
 /* ============================================================================
@@ -12596,6 +13277,7 @@ document.addEventListener("DOMContentLoaded", function () {
   renderCuPhiCompanionWidgets();
   renderCurrentDateFormatted();
   renderMonthlyActivityHeatmap();
+  renderAchievementBadges();
   bindUIEventListeners();
   initSupportAndAccountFeatures();
 
@@ -12608,6 +13290,10 @@ document.addEventListener("DOMContentLoaded", function () {
   initAuthStateObserver(async function (user, progressData) {
     activeStudentUser = user;
     isInitialLessonBootstrap = true;
+    notesCacheByLesson = {};
+    lastSavedNotesByLesson = {};
+    noteInputDirtyByLesson = {};
+    masterNotebookState.updatedAtByLesson = {};
     syncStudentIdentityUI(user);
     syncCommunitySubscriptionLifecycle();
     loadQuizSessionForUser(user.uid);

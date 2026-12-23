@@ -281,6 +281,9 @@
                   <button type="button" class="btn btn-secondary btn-sm" id="cuphi-overview-chat-btn">
                     💬 Học cùng Cú Phi
                   </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="overview-open-notebook-btn" title="Mở Sổ tay tổng hợp ghi chú 10 chuyên đề">
+                    📒 Sổ tay ghi chú
+                  </button>
                 </div>
               </div>
 
@@ -329,6 +332,51 @@
                     <button type="button" class="btn btn-secondary btn-sm activity-nav-btn" id="activity-next-month-btn" aria-label="Xem tháng sau">
                       Tháng sau ›
                     </button>
+                  </div>
+                </div>
+
+                <!-- Hộp lịch điểm danh đóng dấu hôm nay & Thanh tiến độ 7 mốc ngày liên tiếp (1 -> 7) -->
+                <div class="checkin-stamp-strip" id="daily-checkin-strip" role="region" aria-label="Điểm danh hôm nay và chuỗi 7 ngày tự học liên tiếp">
+                  <div class="checkin-today-box" id="checkin-today-box">
+                    <div class="checkin-cal-sheet" aria-hidden="true">
+                      <span class="checkin-cal-month" id="checkin-cal-month">THÁNG 12</span>
+                      <strong class="checkin-cal-day" id="checkin-cal-day">--</strong>
+                      <span class="checkin-cal-weekday" id="checkin-cal-weekday">Hôm nay</span>
+                    </div>
+
+                    <div class="checkin-today-info">
+                      <div class="checkin-stamp-row">
+                        <span class="checkin-today-label">Nhật ký tự học hôm nay</span>
+                        <span class="checkin-ink-stamp" id="checkin-ink-stamp" aria-live="polite">ĐÃ ĐIỂM DANH</span>
+                      </div>
+                      <p class="checkin-today-desc" id="checkin-today-desc">
+                        Hoàn thành ≥ 1 hoạt động học tập hoặc bấm nút bên dưới để đóng dấu chuyên cần.
+                      </p>
+                      <button type="button" class="btn btn-primary btn-sm checkin-action-btn" id="checkin-today-btn">
+                        ✓ Điểm danh hôm nay
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="checkin-7day-panel" aria-label="Thanh tiến độ 7 mốc ngày liên tiếp">
+                    <div class="checkin-7day-head">
+                      <span class="checkin-7day-title">Mốc duy trì 7 ngày tự học liên tiếp</span>
+                      <span class="checkin-7day-pill" id="checkin-7day-pill">0 / 7 ngày</span>
+                    </div>
+                    <div class="checkin-7day-track-wrap">
+                      <div class="checkin-7day-line" aria-hidden="true">
+                        <div class="checkin-7day-line-fill" id="checkin-7day-line-fill" style="width:0%;"></div>
+                      </div>
+                      <div class="checkin-7day-nodes" id="checkin-7day-nodes" role="list">
+                        <div class="checkin-day-node" data-streak-milestone="1" role="listitem"><span class="checkin-node-circle">1</span><span class="checkin-node-caption">Ngày 1</span></div>
+                        <div class="checkin-day-node" data-streak-milestone="2" role="listitem"><span class="checkin-node-circle">2</span><span class="checkin-node-caption">Ngày 2</span></div>
+                        <div class="checkin-day-node" data-streak-milestone="3" role="listitem"><span class="checkin-node-circle">3</span><span class="checkin-node-caption">Ngày 3</span></div>
+                        <div class="checkin-day-node" data-streak-milestone="4" role="listitem"><span class="checkin-node-circle">4</span><span class="checkin-node-caption">Ngày 4</span></div>
+                        <div class="checkin-day-node" data-streak-milestone="5" role="listitem"><span class="checkin-node-circle">5</span><span class="checkin-node-caption">Ngày 5</span></div>
+                        <div class="checkin-day-node" data-streak-milestone="6" role="listitem"><span class="checkin-node-circle">6</span><span class="checkin-node-caption">Ngày 6</span></div>
+                        <div class="checkin-day-node is-milestone-7" data-streak-milestone="7" role="listitem"><span class="checkin-node-circle">7</span><span class="checkin-node-caption">Ngày 7</span></div>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
@@ -483,6 +531,9 @@
                   </button>
                   <button type="button" class="btn btn-viva btn-sm" id="open-socratic-viva-btn" title="Bảo vệ chuyên đề cùng Giám khảo AI theo phương pháp Socratic">
                     🎙️ Vấn đáp cùng Giám khảo AI
+                  </button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="materials-open-notebook-btn" title="Mở Sổ tay tổng hợp ghi chú 10 chuyên đề">
+                    📒 Sổ tay ghi chú
                   </button>
                   <span class="lesson-progress-mini-pill" id="sidebar-completed-counter">0/10 chuyên đề</span>
                 </div>
@@ -1203,6 +1254,18 @@
                 </div>
               </div>
 
+              <!-- Bộ 6 Huy hiệu thành tích tự học (tự động tính từ dữ liệu thật) -->
+              <section class="journey-badges-section" id="journey-badges-section" aria-label="Bộ 6 huy hiệu thành tích tự học">
+                <div class="journey-badges-header">
+                  <div>
+                    <span class="journey-badges-kicker">Cột mốc học thuật</span>
+                    <h3 class="journey-badges-title">Bộ Huy Hiệu Thành Tích Tự Học</h3>
+                  </div>
+                  <span class="journey-badges-count-pill" id="journey-badges-summary-pill" aria-live="polite">Đã đạt 0 / 6 huy hiệu</span>
+                </div>
+                <div class="journey-badges-grid" id="journey-badges-grid" role="list"></div>
+              </section>
+
               <div class="journey-cards-grid" id="learning-journey-cards-grid"></div>
             </div>
           </section>
@@ -1889,6 +1952,64 @@
             </section>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL SỔ TAY GHI CHÚ TỔNG HỢP (10 CHUYÊN ĐỀ • TÌM KIẾM NHANH & TẢI .TXT) -->
+  <div class="support-modal-overlay" id="master-notebook-modal" role="dialog" aria-modal="true" aria-labelledby="master-notebook-title" aria-hidden="true">
+    <div class="support-modal master-notebook-dialog">
+      <div class="support-modal-header">
+        <div>
+          <span class="support-modal-kicker">Sổ tay học thuật cá nhân • PHI1001</span>
+          <h3 class="support-modal-title" id="master-notebook-title">📒 Sổ tay ghi chú tổng hợp (10 Chuyên đề)</h3>
+        </div>
+        <div class="master-notebook-head-right">
+          <span class="master-notebook-count-pill" id="master-notebook-count-pill" aria-live="polite">Đã ghi chú: 0 / 10</span>
+          <button type="button" class="support-modal-close" data-support-modal-close aria-label="Đóng sổ tay ghi chú">✕</button>
+        </div>
+      </div>
+
+      <div class="master-notebook-toolbar">
+        <div class="master-notebook-search-wrap">
+          <svg class="master-notebook-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            id="master-notebook-search-input"
+            class="support-input master-notebook-search-input"
+            placeholder="Tìm nhanh từ khóa, khái niệm hoặc tên chuyên đề trong ghi chú..."
+            autocomplete="off"
+            aria-label="Tìm kiếm nhanh trong sổ tay ghi chú"
+          />
+          <button type="button" class="master-notebook-search-clear" id="master-notebook-search-clear-btn" aria-label="Xóa từ khóa tìm kiếm" hidden>✕</button>
+        </div>
+
+        <div class="master-notebook-toolbar-actions">
+          <div class="master-notebook-filter-group" role="group" aria-label="Lọc danh sách ghi chú">
+            <button type="button" class="master-notebook-filter-btn is-active" id="notebook-filter-all-btn" data-notebook-filter="all">
+              Tất cả (10)
+            </button>
+            <button type="button" class="master-notebook-filter-btn" id="notebook-filter-filled-btn" data-notebook-filter="filled">
+              Có ghi chú (0)
+            </button>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-sm" id="master-notebook-download-btn">
+            ⬇ Tải toàn bộ ghi chú (.txt)
+          </button>
+        </div>
+      </div>
+
+      <div class="support-modal-body master-notebook-body" id="master-notebook-list" aria-live="polite"></div>
+
+      <div class="master-notebook-footer">
+        <span class="master-notebook-sync-hint" id="master-notebook-sync-hint">
+          ✓ Tự động đồng bộ từ bộ nhớ &amp; tài khoản đám mây
+        </span>
+        <button type="button" class="btn btn-secondary btn-sm" data-support-modal-close>Đóng</button>
       </div>
     </div>
   </div>
