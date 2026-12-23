@@ -1585,14 +1585,29 @@
 
                       <div class="settings-toggle-row">
                         <div class="settings-toggle-info">
-                          <label for="setting-bgm-toggle" class="settings-toggle-title">Nhạc nền học tập (Lo-fi / Mưa nhẹ)</label>
-                          <p class="settings-toggle-sub">Tiếng mưa dịu lọc thông thấp kết hợp hợp âm đệm ấm giúp tập trung đọc giáo trình.</p>
+                          <label for="setting-bgm-toggle" class="settings-toggle-title">Nhạc nền học tập</label>
+                          <p class="settings-toggle-sub">Tổng hợp trực tiếp 3 chế độ êm dịu (Lo-fi ấm, Mưa nhẹ, Chuông gió) giúp tập trung đọc giáo trình.</p>
                         </div>
                         <label class="settings-switch" aria-label="Bật hoặc tắt nhạc nền học tập">
                           <input type="checkbox" id="setting-bgm-toggle" />
                           <span class="settings-switch-track" aria-hidden="true"></span>
                         </label>
                       </div>
+                    </div>
+
+                    <div class="settings-select-box">
+                      <div class="settings-select-head">
+                        <label for="setting-bgm-preset" class="settings-select-label">Kiểu nhạc nền</label>
+                      </div>
+                      <select
+                        id="setting-bgm-preset"
+                        class="settings-select"
+                        aria-label="Chọn kiểu nhạc nền học tập"
+                      >
+                        <option value="lofi_pad">Hợp âm đệm Lo-fi ấm</option>
+                        <option value="rain">Mưa nhẹ trên kính</option>
+                        <option value="zen_rain">Chuông gió &amp; Mưa thoáng</option>
+                      </select>
                     </div>
 
                     <div class="settings-volume-box">

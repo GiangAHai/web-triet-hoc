@@ -377,13 +377,28 @@ const quizAppState = {
    Lưu trữ bền vững trong localStorage ("triethoc_user_settings")
    ============================================================================ */
 const USER_SETTINGS_STORAGE_KEY = "triethoc_user_settings";
+const AMBIENT_PRESET_LABELS = {
+  lofi_pad: "Hợp âm đệm Lo-fi ấm",
+  rain: "Mưa nhẹ trên kính",
+  zen_rain: "Chuông gió & Mưa thoáng",
+  off: "Tắt nhạc"
+};
+const DEFAULT_AMBIENT_PRESET = "lofi_pad";
+
+function normalizeAmbientPreset(rawPreset) {
+  return (rawPreset === "lofi_pad" || rawPreset === "rain" || rawPreset === "zen_rain")
+    ? rawPreset
+    : DEFAULT_AMBIENT_PRESET;
+}
+
 const DEFAULT_USER_SETTINGS = {
-  themeMode: "auto",        // "auto" | "light" | "dark"
-  sfxEnabled: true,         // Tiếng bấm & hiệu ứng đúng/sai (SFX)
-  bgmEnabled: false,        // Nhạc nền học tập (Lo-fi / Mưa nhẹ)
-  bgmVolume: 45,            // 0..100 (%)
-  showFloatingMascot: true, // Hiện linh vật nổi Cú Phi (góc dưới phải) ở mục 1–5
-  instantQuizCheck: false   // Chấm ngay khi chọn đáp án (Tab 1 Trắc nghiệm)
+  themeMode: "auto",              // "auto" | "light" | "dark"
+  sfxEnabled: true,               // Tiếng bấm & hiệu ứng đúng/sai (SFX)
+  bgmEnabled: false,              // Nhạc nền học tập
+  ambientPreset: DEFAULT_AMBIENT_PRESET, // "lofi_pad" | "rain" | "zen_rain"
+  bgmVolume: 45,                  // 0..100 (%)
+  showFloatingMascot: true,       // Hiện linh vật nổi Cú Phi (góc dưới phải) ở mục 1–5
+  instantQuizCheck: false         // Chấm ngay khi chọn đáp án (Tab 1 Trắc nghiệm)
 };
 
 let userSettings = Object.assign({}, DEFAULT_USER_SETTINGS);
@@ -398,11 +413,16 @@ function sanitizeUserSettings(raw) {
   const clampedVol = Number.isFinite(volNum)
     ? Math.max(0, Math.min(100, Math.round(volNum)))
     : DEFAULT_USER_SETTINGS.bgmVolume;
+  const rawPreset = src.ambientPreset;
+  const bgmEnabled = rawPreset === "off"
+    ? false
+    : (typeof src.bgmEnabled === "boolean" ? src.bgmEnabled : DEFAULT_USER_SETTINGS.bgmEnabled);
 
   return {
     themeMode: mode,
     sfxEnabled: typeof src.sfxEnabled === "boolean" ? src.sfxEnabled : DEFAULT_USER_SETTINGS.sfxEnabled,
-    bgmEnabled: typeof src.bgmEnabled === "boolean" ? src.bgmEnabled : DEFAULT_USER_SETTINGS.bgmEnabled,
+    bgmEnabled: bgmEnabled,
+    ambientPreset: normalizeAmbientPreset(rawPreset),
     bgmVolume: clampedVol,
     showFloatingMascot: typeof src.showFloatingMascot === "boolean"
       ? src.showFloatingMascot
@@ -494,25 +514,39 @@ function startAutoThemeClockWatcher() {
 loadUserSettingsFromStorage();
 applyThemeFromSettings();
 
-/* Bộ tổng hợp âm thanh SFX & Nhạc nền học tập (Lo-fi / Mưa nhẹ) thuần Web Audio API */
+/* Bộ tổng hợp âm thanh SFX & Nhạc nền học tập thuần Web Audio API (3 chế độ: Lo-fi / Mưa / Chuông gió) */
+// Dự phòng phát vòng lặp file .mp3 qua new Audio() nếu sau này bổ sung vào thư mục assets/audio/:
+const EXTERNAL_TRACKS = {
+  // lofi_pad: "./assets/audio/lofi-pad.mp3",
+  // rain: "./assets/audio/rain-glass.mp3",
+  // zen_rain: "./assets/audio/zen-rain.mp3"
+};
+
 const studyAudioEngine = {
   ctx: null,
   isPlayingBgm: false,
+  activePreset: "off",
+  sessionId: 0,
   hasUserGesture: false,
   lastClickSfxMs: 0,
-  brownNoiseBuffer: null,
+  pinkNoiseBuffer: null,
   bgmMasterGain: null,
   bgmActiveNodes: [],
-  bgmChordTimer: null,
-  bgmChordIndex: 0
+  bgmTimers: [],
+  externalAudio: null,
+  externalFadeTimer: null
 };
 
+// Tiến trình 4 hợp âm Lo-fi ấm: Cmaj7 -> Am9 -> Fmaj7 -> G6 (nền trung âm > 160 Hz, tránh ù)
 const LOFI_STUDY_CHORDS = [
-  [174.61, 220.00, 261.63, 329.63], // Fmaj7 ấm áp
-  [146.83, 220.00, 261.63, 329.63], // Dm9 êm dịu
-  [130.81, 196.00, 246.94, 293.66], // Cmaj9 nhẹ nhàng
-  [110.00, 196.00, 220.00, 261.63]  // Am7 thư thái
+  [261.63, 329.63, 392.00, 493.88],         // Cmaj7 (C4 - E4 - G4 - B4)
+  [220.00, 261.63, 329.63, 392.00, 493.88], // Am9   (A3 - C4 - E4 - G4 - B4)
+  [174.61, 220.00, 261.63, 329.63],         // Fmaj7 (F3 - A3 - C4 - E4)
+  [196.00, 246.94, 293.66, 329.63]          // G6    (G3 - B3 - D4 - E4)
 ];
+
+// Âm giai ngũ cung C5–A5 cho chuông gió Zen
+const ZEN_PENTATONIC_NOTES = [523.25, 587.33, 659.25, 783.99, 880.00];
 
 function ensureStudyAudioContextFromGesture() {
   if (typeof window === "undefined") return null;
@@ -539,24 +573,48 @@ function getTargetBgmLinearGain(volumePct) {
   return Number((Math.pow(pct, 1.35) * 0.34).toFixed(5));
 }
 
-function buildSeamlessBrownNoiseBuffer(ctx) {
-  if (studyAudioEngine.brownNoiseBuffer && studyAudioEngine.brownNoiseBuffer.sampleRate === ctx.sampleRate) {
-    return studyAudioEngine.brownNoiseBuffer;
+function getExternalTrackVolume(volumePct) {
+  const pct = Math.max(0, Math.min(100, Number(volumePct) || 0)) / 100;
+  return Math.max(0, Math.min(1, Number((Math.pow(pct, 1.35) * 0.65).toFixed(4))));
+}
+
+function registerBgmTimer(timerId) {
+  studyAudioEngine.bgmTimers.push(timerId);
+  return timerId;
+}
+
+function clearAllBgmTimers() {
+  while (studyAudioEngine.bgmTimers.length > 0) {
+    clearTimeout(studyAudioEngine.bgmTimers.pop());
   }
-  const durationSec = 5;
+}
+
+function buildSeamlessPinkNoiseBuffer(ctx) {
+  if (studyAudioEngine.pinkNoiseBuffer && studyAudioEngine.pinkNoiseBuffer.sampleRate === ctx.sampleRate) {
+    return studyAudioEngine.pinkNoiseBuffer;
+  }
+  const durationSec = 6;
   const sampleRate = ctx.sampleRate;
   const totalFrames = sampleRate * durationSec;
-  const fadeFrames = Math.floor(sampleRate * 0.35);
+  const fadeFrames = Math.floor(sampleRate * 0.4);
   const buffer = ctx.createBuffer(2, totalFrames, sampleRate);
 
   for (let ch = 0; ch < 2; ch++) {
     const data = buffer.getChannelData(ch);
-    let lastOut = 0.0;
     const raw = new Float32Array(totalFrames + fadeFrames);
+    // Công thức Pink Noise của Paul Kellet (-3 dB/quãng tám, tự nhiên và thoáng, không ù trầm)
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
     for (let i = 0; i < raw.length; i++) {
       const white = Math.random() * 2 - 1;
-      lastOut = (lastOut + 0.022 * white) / 1.022;
-      raw[i] = lastOut * 3.1;
+      b0 = 0.99886 * b0 + white * 0.0555179;
+      b1 = 0.99332 * b1 + white * 0.0750759;
+      b2 = 0.96900 * b2 + white * 0.1538520;
+      b3 = 0.86650 * b3 + white * 0.3104856;
+      b4 = 0.55000 * b4 + white * 0.5329522;
+      b5 = -0.7616 * b5 - white * 0.0168980;
+      const pink = b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362;
+      b6 = white * 0.115926;
+      raw[i] = pink * 0.11;
     }
     for (let i = 0; i < totalFrames; i++) {
       if (i < fadeFrames) {
@@ -571,15 +629,46 @@ function buildSeamlessBrownNoiseBuffer(ctx) {
     }
   }
 
-  studyAudioEngine.brownNoiseBuffer = buffer;
+  studyAudioEngine.pinkNoiseBuffer = buffer;
   return buffer;
 }
 
-function stopStudyBgm(immediate) {
-  if (studyAudioEngine.bgmChordTimer !== null) {
-    clearInterval(studyAudioEngine.bgmChordTimer);
-    studyAudioEngine.bgmChordTimer = null;
+function stopExternalAudioTrack(immediate) {
+  if (studyAudioEngine.externalFadeTimer !== null) {
+    clearInterval(studyAudioEngine.externalFadeTimer);
+    studyAudioEngine.externalFadeTimer = null;
   }
+  const audioEl = studyAudioEngine.externalAudio;
+  studyAudioEngine.externalAudio = null;
+  if (!audioEl) return;
+
+  if (immediate || audioEl.paused || audioEl.volume <= 0.01) {
+    try { audioEl.pause(); } catch (e) {}
+    try { audioEl.currentTime = 0; } catch (e) {}
+    return;
+  }
+
+  const startVol = audioEl.volume;
+  const stepMs = 25;
+  const totalSteps = 8;
+  let step = 0;
+  const fadeTimer = setInterval(function () {
+    step += 1;
+    const ratio = Math.max(0, 1 - step / totalSteps);
+    try { audioEl.volume = startVol * ratio; } catch (e) {}
+    if (step >= totalSteps) {
+      clearInterval(fadeTimer);
+      try { audioEl.pause(); } catch (e) {}
+      try { audioEl.currentTime = 0; } catch (e) {}
+    }
+  }, stepMs);
+  studyAudioEngine.externalFadeTimer = fadeTimer;
+}
+
+function stopStudyBgm(immediate) {
+  studyAudioEngine.sessionId += 1;
+  clearAllBgmTimers();
+  stopExternalAudioTrack(immediate);
 
   const ctx = studyAudioEngine.ctx;
   const master = studyAudioEngine.bgmMasterGain;
@@ -587,6 +676,7 @@ function stopStudyBgm(immediate) {
   studyAudioEngine.bgmActiveNodes = [];
   studyAudioEngine.bgmMasterGain = null;
   studyAudioEngine.isPlayingBgm = false;
+  studyAudioEngine.activePreset = "off";
 
   const cleanupNodes = function () {
     nodesToCleanup.forEach(function (node) {
@@ -607,8 +697,8 @@ function stopStudyBgm(immediate) {
     try {
       const now = ctx.currentTime;
       master.gain.cancelScheduledValues(now);
-      master.gain.setTargetAtTime(0.0001, now, 0.08);
-      setTimeout(cleanupNodes, 280);
+      master.gain.setTargetAtTime(0.0001, now, 0.05);
+      setTimeout(cleanupNodes, 260);
     } catch (e) {
       cleanupNodes();
     }
@@ -619,22 +709,234 @@ function stopStudyBgm(immediate) {
   syncAudioControlsUI();
 }
 
-function startStudyBgmFromGesture() {
-  if (!userSettings.bgmEnabled) {
+function trackTransientBgmNode(node, trackedNodes) {
+  trackedNodes.push(node);
+  return node;
+}
+
+function releaseTrackedNode(node, trackedNodes) {
+  const idx = trackedNodes.indexOf(node);
+  if (idx !== -1) trackedNodes.splice(idx, 1);
+  if (node && typeof node.disconnect === "function") {
+    try { node.disconnect(); } catch (e) {}
+  }
+}
+
+function createRainNoiseLayer(ctx, masterGain, now, levelScale, trackedNodes) {
+  const pinkBuffer = buildSeamlessPinkNoiseBuffer(ctx);
+  const rainSource = ctx.createBufferSource();
+  rainSource.buffer = pinkBuffer;
+  rainSource.loop = true;
+
+  const rainHighpass = ctx.createBiquadFilter();
+  rainHighpass.type = "highpass";
+  rainHighpass.frequency.setValueAtTime(550, now);
+  rainHighpass.Q.setValueAtTime(0.6, now);
+
+  const rainLowpass = ctx.createBiquadFilter();
+  rainLowpass.type = "lowpass";
+  rainLowpass.frequency.setValueAtTime(2400, now);
+  rainLowpass.Q.setValueAtTime(0.7, now);
+
+  const rainLfo = ctx.createOscillator();
+  rainLfo.type = "sine";
+  rainLfo.frequency.setValueAtTime(0.14, now);
+  const rainLfoDepth = ctx.createGain();
+  rainLfoDepth.gain.setValueAtTime(380, now);
+  rainLfo.connect(rainLfoDepth);
+  rainLfoDepth.connect(rainLowpass.frequency);
+
+  const rainGain = ctx.createGain();
+  rainGain.gain.setValueAtTime(0.72 * levelScale, now);
+
+  rainSource.connect(rainHighpass);
+  rainHighpass.connect(rainLowpass);
+  rainLowpass.connect(rainGain);
+  rainGain.connect(masterGain);
+
+  rainSource.start(now);
+  rainLfo.start(now);
+  trackedNodes.push(rainSource, rainLfo, rainLfoDepth, rainHighpass, rainLowpass, rainGain);
+}
+
+function startLofiPadLayer(ctx, masterGain, now, sessionId, trackedNodes) {
+  const padHighpass = ctx.createBiquadFilter();
+  padHighpass.type = "highpass";
+  padHighpass.frequency.setValueAtTime(160, now);
+  padHighpass.Q.setValueAtTime(0.7, now);
+
+  const padLowpass = ctx.createBiquadFilter();
+  padLowpass.type = "lowpass";
+  padLowpass.frequency.setValueAtTime(1050, now);
+  padLowpass.Q.setValueAtTime(0.65, now);
+
+  const padBusGain = ctx.createGain();
+  padBusGain.gain.setValueAtTime(0.68, now);
+
+  padHighpass.connect(padLowpass);
+  padLowpass.connect(padBusGain);
+  padBusGain.connect(masterGain);
+  trackedNodes.push(padHighpass, padLowpass, padBusGain);
+
+  let chordIdx = 0;
+
+  function triggerChordStep() {
+    if (sessionId !== studyAudioEngine.sessionId || !studyAudioEngine.ctx || !studyAudioEngine.isPlayingBgm) {
+      return;
+    }
+    const currentCtx = studyAudioEngine.ctx;
+    const chord = LOFI_STUDY_CHORDS[chordIdx];
+    chordIdx = (chordIdx + 1) % LOFI_STUDY_CHORDS.length;
+    const t = currentCtx.currentTime;
+
+    chord.forEach(function (freq, voiceIdx) {
+      const noteStart = t + voiceIdx * 0.16;
+      const osc = trackTransientBgmNode(currentCtx.createOscillator(), trackedNodes);
+      const voiceGain = trackTransientBgmNode(currentCtx.createGain(), trackedNodes);
+
+      osc.type = voiceIdx % 2 === 0 ? "triangle" : "sine";
+      osc.frequency.setValueAtTime(freq, noteStart);
+      osc.detune.setValueAtTime((voiceIdx - 1.5) * 4, noteStart);
+
+      const peakGain = voiceIdx === 0 ? 0.2 : 0.15;
+      voiceGain.gain.setValueAtTime(0.0001, noteStart);
+      voiceGain.gain.linearRampToValueAtTime(peakGain, noteStart + 0.24);
+      voiceGain.gain.setTargetAtTime(0.0001, noteStart + 0.9, 1.25);
+
+      osc.connect(voiceGain);
+      voiceGain.connect(padHighpass);
+      osc.start(noteStart);
+      osc.stop(noteStart + 4.85);
+      osc.onended = function () {
+        releaseTrackedNode(osc, trackedNodes);
+        releaseTrackedNode(voiceGain, trackedNodes);
+      };
+    });
+
+    registerBgmTimer(setTimeout(triggerChordStep, 4800));
+  }
+
+  triggerChordStep();
+}
+
+function startZenChimesLayer(ctx, masterGain, now, sessionId, trackedNodes) {
+  const chimeBusGain = ctx.createGain();
+  chimeBusGain.gain.setValueAtTime(0.52, now);
+  chimeBusGain.connect(masterGain);
+  trackedNodes.push(chimeBusGain);
+
+  let lastNoteIdx = -1;
+
+  function triggerChime() {
+    if (sessionId !== studyAudioEngine.sessionId || !studyAudioEngine.ctx || !studyAudioEngine.isPlayingBgm) {
+      return;
+    }
+    const currentCtx = studyAudioEngine.ctx;
+    const t = currentCtx.currentTime;
+
+    let noteIdx = Math.floor(Math.random() * ZEN_PENTATONIC_NOTES.length);
+    if (noteIdx === lastNoteIdx) {
+      noteIdx = (noteIdx + 1 + Math.floor(Math.random() * 2)) % ZEN_PENTATONIC_NOTES.length;
+    }
+    lastNoteIdx = noteIdx;
+    const freq = ZEN_PENTATONIC_NOTES[noteIdx];
+
+    const fundamentalOsc = trackTransientBgmNode(currentCtx.createOscillator(), trackedNodes);
+    const fundamentalGain = trackTransientBgmNode(currentCtx.createGain(), trackedNodes);
+    fundamentalOsc.type = "sine";
+    fundamentalOsc.frequency.setValueAtTime(freq, t);
+
+    fundamentalGain.gain.setValueAtTime(0.0001, t);
+    fundamentalGain.gain.linearRampToValueAtTime(0.24, t + 0.018);
+    fundamentalGain.gain.exponentialRampToValueAtTime(0.0001, t + 2.55);
+
+    fundamentalOsc.connect(fundamentalGain);
+    fundamentalGain.connect(chimeBusGain);
+    fundamentalOsc.start(t);
+    fundamentalOsc.stop(t + 2.65);
+    fundamentalOsc.onended = function () {
+      releaseTrackedNode(fundamentalOsc, trackedNodes);
+      releaseTrackedNode(fundamentalGain, trackedNodes);
+    };
+
+    const overtoneOsc = trackTransientBgmNode(currentCtx.createOscillator(), trackedNodes);
+    const overtoneGain = trackTransientBgmNode(currentCtx.createGain(), trackedNodes);
+    overtoneOsc.type = "sine";
+    overtoneOsc.frequency.setValueAtTime(freq * 2, t);
+
+    overtoneGain.gain.setValueAtTime(0.0001, t);
+    overtoneGain.gain.linearRampToValueAtTime(0.032, t + 0.012);
+    overtoneGain.gain.exponentialRampToValueAtTime(0.0001, t + 1.35);
+
+    overtoneOsc.connect(overtoneGain);
+    overtoneGain.connect(chimeBusGain);
+    overtoneOsc.start(t);
+    overtoneOsc.stop(t + 1.45);
+    overtoneOsc.onended = function () {
+      releaseTrackedNode(overtoneOsc, trackedNodes);
+      releaseTrackedNode(overtoneGain, trackedNodes);
+    };
+
+    const nextDelayMs = 2500 + Math.random() * 2200;
+    registerBgmTimer(setTimeout(triggerChime, nextDelayMs));
+  }
+
+  registerBgmTimer(setTimeout(triggerChime, 450));
+}
+
+function startStudyBgmFromGesture(forceRestart) {
+  const preset = userSettings.bgmEnabled ? normalizeAmbientPreset(userSettings.ambientPreset) : "off";
+  if (preset === "off") {
     stopStudyBgm(false);
     return false;
   }
-  const ctx = ensureStudyAudioContextFromGesture();
-  if (!ctx) return false;
 
-  if (studyAudioEngine.isPlayingBgm && studyAudioEngine.bgmMasterGain) {
-    const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
-    studyAudioEngine.bgmMasterGain.gain.setTargetAtTime(targetGain, ctx.currentTime, 0.08);
+  const externalUrl = EXTERNAL_TRACKS && typeof EXTERNAL_TRACKS[preset] === "string"
+    ? EXTERNAL_TRACKS[preset].trim()
+    : "";
+
+  if (
+    !forceRestart &&
+    studyAudioEngine.isPlayingBgm &&
+    studyAudioEngine.activePreset === preset
+  ) {
+    if (studyAudioEngine.externalAudio) {
+      studyAudioEngine.externalAudio.volume = getExternalTrackVolume(userSettings.bgmVolume);
+    } else if (studyAudioEngine.ctx && studyAudioEngine.bgmMasterGain) {
+      const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
+      studyAudioEngine.bgmMasterGain.gain.setTargetAtTime(targetGain, studyAudioEngine.ctx.currentTime, 0.08);
+    }
     syncAudioControlsUI();
     return true;
   }
 
-  stopStudyBgm(true);
+  if (externalUrl) {
+    stopStudyBgm(false);
+    const sessionId = studyAudioEngine.sessionId + 1;
+    studyAudioEngine.sessionId = sessionId;
+    const audioEl = new Audio(externalUrl);
+    audioEl.loop = true;
+    audioEl.volume = getExternalTrackVolume(userSettings.bgmVolume);
+    studyAudioEngine.externalAudio = audioEl;
+    studyAudioEngine.isPlayingBgm = true;
+    studyAudioEngine.activePreset = preset;
+    audioEl.play().catch(function () {
+      if (sessionId === studyAudioEngine.sessionId) {
+        stopStudyBgm(true);
+      }
+    });
+    syncAudioControlsUI();
+    return true;
+  }
+
+  const ctx = ensureStudyAudioContextFromGesture();
+  if (!ctx) return false;
+
+  // Hạ volume nguồn cũ mượt (setTargetAtTime) + dọn timer trước khi tạo preset mới
+  stopStudyBgm(false);
+
+  const sessionId = studyAudioEngine.sessionId + 1;
+  studyAudioEngine.sessionId = sessionId;
 
   const now = ctx.currentTime;
   const masterGain = ctx.createGain();
@@ -642,109 +944,23 @@ function startStudyBgmFromGesture() {
   masterGain.connect(ctx.destination);
 
   const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
-  masterGain.gain.setTargetAtTime(targetGain, now + 0.02, 0.35);
+  masterGain.gain.setTargetAtTime(targetGain, now + 0.02, 0.28);
 
   const trackedNodes = [];
-
-  // Lớp 1: Tiếng mưa dịu (Brown Noise qua bộ lọc thông thấp ấm + LFO thở tự nhiên)
-  const noiseBuffer = buildSeamlessBrownNoiseBuffer(ctx);
-  const rainSource = ctx.createBufferSource();
-  rainSource.buffer = noiseBuffer;
-  rainSource.loop = true;
-
-  const rainLowpass = ctx.createBiquadFilter();
-  rainLowpass.type = "lowpass";
-  rainLowpass.frequency.setValueAtTime(430, now);
-  rainLowpass.Q.setValueAtTime(0.65, now);
-
-  const rainGain = ctx.createGain();
-  rainGain.gain.setValueAtTime(0.72, now);
-
-  const rainAirFilter = ctx.createBiquadFilter();
-  rainAirFilter.type = "bandpass";
-  rainAirFilter.frequency.setValueAtTime(920, now);
-  rainAirFilter.Q.setValueAtTime(0.85, now);
-
-  const rainAirGain = ctx.createGain();
-  rainAirGain.gain.setValueAtTime(0.14, now);
-
-  const rainBreathLfo = ctx.createOscillator();
-  rainBreathLfo.type = "sine";
-  rainBreathLfo.frequency.setValueAtTime(0.085, now);
-  const rainBreathDepth = ctx.createGain();
-  rainBreathDepth.gain.setValueAtTime(95, now);
-  rainBreathLfo.connect(rainBreathDepth);
-  rainBreathDepth.connect(rainAirFilter.frequency);
-
-  rainSource.connect(rainLowpass);
-  rainLowpass.connect(rainGain);
-  rainGain.connect(masterGain);
-
-  rainSource.connect(rainAirFilter);
-  rainAirFilter.connect(rainAirGain);
-  rainAirGain.connect(masterGain);
-
-  rainSource.start(now);
-  rainBreathLfo.start(now);
-  trackedNodes.push(rainSource, rainBreathLfo, rainLowpass, rainGain, rainAirFilter, rainAirGain, rainBreathDepth);
-
-  // Lớp 2: Tiếng đệm hợp âm Lo-fi ấm rất nhẹ chuyển hợp âm mượt mỗi 9 giây
-  const padFilter = ctx.createBiquadFilter();
-  padFilter.type = "lowpass";
-  padFilter.frequency.setValueAtTime(310, now);
-  padFilter.Q.setValueAtTime(0.5, now);
-
-  const padBusGain = ctx.createGain();
-  padBusGain.gain.setValueAtTime(0.15, now);
-
-  const padSwellerLfo = ctx.createOscillator();
-  padSwellerLfo.type = "sine";
-  padSwellerLfo.frequency.setValueAtTime(0.11, now);
-  const padSwellerDepth = ctx.createGain();
-  padSwellerDepth.gain.setValueAtTime(0.035, now);
-  padSwellerLfo.connect(padSwellerDepth);
-  padSwellerDepth.connect(padBusGain.gain);
-  padSwellerLfo.start(now);
-
-  padFilter.connect(padBusGain);
-  padBusGain.connect(masterGain);
-  trackedNodes.push(padSwellerLfo, padSwellerDepth, padFilter, padBusGain);
-
-  studyAudioEngine.bgmChordIndex = 0;
-  const initialChord = LOFI_STUDY_CHORDS[0];
-  const padOscillators = initialChord.map(function (freq, voiceIdx) {
-    const osc = ctx.createOscillator();
-    osc.type = voiceIdx % 2 === 0 ? "sine" : "triangle";
-    osc.frequency.setValueAtTime(freq, now);
-    osc.detune.setValueAtTime((voiceIdx - 1.5) * 3.5, now);
-
-    const voiceGain = ctx.createGain();
-    voiceGain.gain.setValueAtTime(voiceIdx === 0 ? 0.28 : 0.21, now);
-
-    osc.connect(voiceGain);
-    voiceGain.connect(padFilter);
-    osc.start(now);
-    trackedNodes.push(osc, voiceGain);
-    return osc;
-  });
-
-  studyAudioEngine.bgmChordTimer = setInterval(function () {
-    if (!studyAudioEngine.ctx || !studyAudioEngine.isPlayingBgm) return;
-    studyAudioEngine.bgmChordIndex = (studyAudioEngine.bgmChordIndex + 1) % LOFI_STUDY_CHORDS.length;
-    const nextChord = LOFI_STUDY_CHORDS[studyAudioEngine.bgmChordIndex];
-    const t = studyAudioEngine.ctx.currentTime;
-    padOscillators.forEach(function (osc, idx) {
-      if (osc && nextChord[idx]) {
-        try {
-          osc.frequency.setTargetAtTime(nextChord[idx], t, 1.35);
-        } catch (e) {}
-      }
-    });
-  }, 9000);
-
   studyAudioEngine.bgmMasterGain = masterGain;
   studyAudioEngine.bgmActiveNodes = trackedNodes;
   studyAudioEngine.isPlayingBgm = true;
+  studyAudioEngine.activePreset = preset;
+
+  if (preset === "lofi_pad") {
+    startLofiPadLayer(ctx, masterGain, now, sessionId, trackedNodes);
+  } else if (preset === "rain") {
+    createRainNoiseLayer(ctx, masterGain, now, 1, trackedNodes);
+  } else if (preset === "zen_rain") {
+    createRainNoiseLayer(ctx, masterGain, now, 0.35, trackedNodes);
+    startZenChimesLayer(ctx, masterGain, now, sessionId, trackedNodes);
+  }
+
   syncAudioControlsUI();
   return true;
 }
@@ -752,13 +968,17 @@ function startStudyBgmFromGesture() {
 function updateStudyBgmVolume(nextVolumePct) {
   userSettings.bgmVolume = Math.max(0, Math.min(100, Math.round(Number(nextVolumePct) || 0)));
   saveUserSettingsToStorage();
-  if (studyAudioEngine.ctx && studyAudioEngine.bgmMasterGain && studyAudioEngine.isPlayingBgm) {
-    const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
-    studyAudioEngine.bgmMasterGain.gain.setTargetAtTime(
-      targetGain,
-      studyAudioEngine.ctx.currentTime,
-      0.06
-    );
+  if (studyAudioEngine.isPlayingBgm) {
+    if (studyAudioEngine.externalAudio) {
+      studyAudioEngine.externalAudio.volume = getExternalTrackVolume(userSettings.bgmVolume);
+    } else if (studyAudioEngine.ctx && studyAudioEngine.bgmMasterGain) {
+      const targetGain = getTargetBgmLinearGain(userSettings.bgmVolume);
+      studyAudioEngine.bgmMasterGain.gain.setTargetAtTime(
+        targetGain,
+        studyAudioEngine.ctx.currentTime,
+        0.06
+      );
+    }
   }
   syncAudioControlsUI();
 }
@@ -853,6 +1073,9 @@ function playStudySfx(type) {
 function syncAudioControlsUI() {
   if (typeof document === "undefined") return;
 
+  const activePreset = normalizeAmbientPreset(userSettings.ambientPreset);
+  const presetLabel = AMBIENT_PRESET_LABELS[activePreset] || AMBIENT_PRESET_LABELS[DEFAULT_AMBIENT_PRESET];
+
   const topbarBtn = document.getElementById("topbar-bgm-toggle-btn");
   if (topbarBtn) {
     const isOn = Boolean(userSettings.bgmEnabled);
@@ -862,9 +1085,9 @@ function syncAudioControlsUI() {
     topbarBtn.setAttribute("aria-pressed", isOn ? "true" : "false");
     topbarBtn.title = isOn
       ? (isPlaying
-          ? ("Đang phát nhạc nền học tập (" + userSettings.bgmVolume + "%) — Bấm để tắt")
-          : "Nhạc nền đang bật (tự phát ngay sau thao tác click đầu tiên) — Bấm để tắt")
-      : "Nhạc nền học tập (Lo-fi / Mưa nhẹ): Đang tắt — Bấm để bật";
+          ? ("Đang phát: " + presetLabel + " (" + userSettings.bgmVolume + "%) — Bấm để tắt")
+          : ("Nhạc nền đang bật (" + presetLabel + ", tự phát sau thao tác click đầu tiên) — Bấm để tắt"))
+      : ("Nhạc nền học tập (" + presetLabel + "): Đang tắt — Bấm để bật");
   }
 
   const sfxToggle = document.getElementById("setting-sfx-toggle");
@@ -872,6 +1095,11 @@ function syncAudioControlsUI() {
 
   const bgmToggle = document.getElementById("setting-bgm-toggle");
   if (bgmToggle) bgmToggle.checked = Boolean(userSettings.bgmEnabled);
+
+  const presetSelect = document.getElementById("setting-bgm-preset");
+  if (presetSelect && presetSelect.value !== activePreset) {
+    presetSelect.value = activePreset;
+  }
 
   const volSlider = document.getElementById("setting-bgm-volume");
   if (volSlider && Number(volSlider.value) !== userSettings.bgmVolume) {
@@ -886,9 +1114,9 @@ function syncAudioControlsUI() {
   const hintEl = document.getElementById("setting-bgm-status-hint");
   if (hintEl) {
     if (userSettings.bgmEnabled && studyAudioEngine.isPlayingBgm) {
-      hintEl.textContent = "🎵 Đang phát nhạc nền Lo-fi & mưa nhẹ (" + userSettings.bgmVolume + "%). Bạn có thể tắt nhanh từ nút loa trên Topbar.";
+      hintEl.textContent = "🎵 Đang phát: " + presetLabel + " (" + userSettings.bgmVolume + "%). Bạn có thể tắt nhanh từ nút loa trên Topbar.";
     } else if (userSettings.bgmEnabled && !studyAudioEngine.isPlayingBgm) {
-      hintEl.textContent = "⏳ Nhạc nền đã bật — chạm bất kỳ đâu trên trang để trình duyệt cho phép phát âm thanh.";
+      hintEl.textContent = "⏳ Nhạc nền (" + presetLabel + ") đã bật — chạm bất kỳ đâu trên trang để trình duyệt cho phép phát âm thanh.";
     } else {
       hintEl.textContent = "💡 Có thể bật/tắt nhanh nhạc nền ở mọi màn hình qua biểu tượng loa trên thanh Topbar góc phải trên.";
     }
@@ -13110,6 +13338,19 @@ function bindUIEventListeners() {
         stopStudyBgm(false);
       }
       syncAudioControlsUI();
+    });
+  }
+
+  const bgmPresetSelect = document.getElementById("setting-bgm-preset");
+  if (bgmPresetSelect) {
+    bgmPresetSelect.addEventListener("change", function () {
+      userSettings.ambientPreset = normalizeAmbientPreset(bgmPresetSelect.value);
+      saveUserSettingsToStorage();
+      if (userSettings.bgmEnabled) {
+        startStudyBgmFromGesture(true);
+      } else {
+        syncAudioControlsUI();
+      }
     });
   }
 
