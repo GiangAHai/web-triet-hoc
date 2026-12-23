@@ -1473,9 +1473,14 @@ async function callServerlessAiEndpoint(payload) {
       ? rawServerError
       : FRIENDLY_AI_CLIENT_ERROR_MSG;
 
-    if (data && data.errorCode) {
-      console.warn("[AI Endpoint]", data.errorCode, data.colo || "", data.diagnostic || "");
-    }
+    console.warn("[CuPhi AI]", {
+      status: resp.status,
+      errorCode: (data && (data.errorCode || data.code)) || null,
+      colo: (data && data.colo) || null,
+      serverKeyCount: (data && typeof data.serverKeyCount === "number") ? data.serverKeyCount : null,
+      model: (data && data.model) || null,
+      providerStatus: (data && data.providerStatus !== undefined) ? data.providerStatus : null
+    });
 
     const errObj = new Error(friendlyMsg);
     errObj.status = resp.status;

@@ -1321,8 +1321,8 @@ function isGeminiGeoBlockedError(httpStatus, errJson, sanitizedMsg) {
 }
 
 /**
- * Gọi Gemini 3.5 Flash-Lite với cơ chế tự động chuyển Key kế tiếp khi gặp lỗi 429/400/401/403/5xx hoặc lỗi mạng.
- * Dừng sớm ngay khi Google từ chối theo vùng địa lý (Geo-Block) để tránh thử vô ích trên cùng 1 IP Cloudflare.
+ * Gọi Gemini với cơ chế tự động chuyển Key kế tiếp khi gặp lỗi 429/400/401/403/5xx hoặc lỗi mạng.
+ * Dừng sớm ngay khi Google từ chối theo vùng địa lý (Geo-Block) hoặc model không tồn tại (404).
  */
 async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
   const payloadJson = JSON.stringify(geminiPayload);
@@ -1331,7 +1331,10 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
   const serverKeyCount = meta && typeof meta.serverKeyCount === "number" ? meta.serverKeyCount : 0;
 
   let sawRateLimit = false;
-  let sawAuthError = false;
+  let sawInvalidKeyOrRequest = false;
+  let sawNetworkError = false;
+  let lastProviderStatus = null;
+  let lastFailureKind = "network";
   let attemptedCount = 0;
   let lastErrorMsg = "Không thể nhận phản hồi hợp lệ từ máy chủ Gemini.";
 
@@ -1353,41 +1356,75 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
         return { ok: true, data: geminiData, attemptedCount: attemptedCount };
       }
 
+      const providerStatus = geminiResp.status;
+      lastProviderStatus = providerStatus;
+      lastFailureKind = "http";
+
       const errJson = await geminiResp.json().catch(function () { return null; });
       const rawUpstreamMsg =
         (errJson && errJson.error && errJson.error.message)
           ? String(errJson.error.message)
-          : ("Gemini API phản hồi mã HTTP " + geminiResp.status);
-      // Tránh lộ bất kỳ mảnh API key nào nếu thông báo upstream có nhắc lại tham số
+          : ("Gemini API phản hồi mã HTTP " + providerStatus);
+      // Tránh lộ bất kỳ mảnh API key nào trong log server nếu thông báo upstream có nhắc lại tham số
       lastErrorMsg = rawUpstreamMsg.replace(/AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z._-]{10,}/g, "[API_KEY]");
 
-      // Dừng sớm ngay nếu Google chặn vùng địa lý của máy chủ Cloudflare Edge đang xử lý
-      if (isGeminiGeoBlockedError(geminiResp.status, errJson, lastErrorMsg)) {
-        console.error("[api/ai] GEO_BLOCKED colo=" + cfColo + " model=" + GEMINI_MODEL + " detail=" + lastErrorMsg);
+      // 1. Dừng sớm ngay nếu Google chặn vùng địa lý của máy chủ Cloudflare Edge đang xử lý
+      if (isGeminiGeoBlockedError(providerStatus, errJson, lastErrorMsg)) {
+        console.error(
+          "[api/ai] GEO_BLOCKED colo=" + cfColo +
+          " model=" + GEMINI_MODEL +
+          " providerStatus=" + providerStatus +
+          " detail=" + lastErrorMsg
+        );
         return {
           ok: false,
-          status: geminiResp.status === 403 ? 403 : 400,
+          status: 502,
           errorCode: "GEO_BLOCKED",
           colo: cfColo,
           serverKeyCount: serverKeyCount,
           model: GEMINI_MODEL,
+          providerStatus: providerStatus,
           attemptedCount: attemptedCount,
-          diagnostic:
-            "Máy chủ biên Cloudflare (" + cfColo + ") nằm ngoài vùng Gemini API hỗ trợ (" + lastErrorMsg + ").",
           error: FRIENDLY_AI_MAINTENANCE_MSG
         };
       }
 
-      if (geminiResp.status === 429) sawRateLimit = true;
-      if (geminiResp.status === 400 || geminiResp.status === 401 || geminiResp.status === 403) sawAuthError = true;
+      // 2. Dừng sớm ngay nếu model không tồn tại (404) vì xoay vòng key không giải quyết được
+      if (providerStatus === 404) {
+        console.error(
+          "[api/ai] MODEL_NOT_FOUND colo=" + cfColo +
+          " model=" + GEMINI_MODEL +
+          " providerStatus=404 detail=" + lastErrorMsg
+        );
+        return {
+          ok: false,
+          status: 502,
+          errorCode: "MODEL_NOT_FOUND",
+          colo: cfColo,
+          serverKeyCount: serverKeyCount,
+          model: GEMINI_MODEL,
+          providerStatus: 404,
+          attemptedCount: attemptedCount,
+          error: FRIENDLY_AI_MAINTENANCE_MSG
+        };
+      }
 
-      if (failoverStatuses.has(geminiResp.status) && i < keyCandidates.length - 1) {
+      if (providerStatus === 429) {
+        sawRateLimit = true;
+      } else if (providerStatus === 400 || providerStatus === 401 || providerStatus === 403) {
+        sawInvalidKeyOrRequest = true;
+      }
+
+      if (failoverStatuses.has(providerStatus) && i < keyCandidates.length - 1) {
         continue;
       }
-      if (!failoverStatuses.has(geminiResp.status)) {
+      if (!failoverStatuses.has(providerStatus)) {
         break;
       }
     } catch (networkErr) {
+      sawNetworkError = true;
+      lastFailureKind = "network";
+      lastProviderStatus = null;
       lastErrorMsg = networkErr && networkErr.message ? networkErr.message : "Lỗi kết nối mạng tới Gemini API.";
       if (i < keyCandidates.length - 1) {
         continue;
@@ -1396,40 +1433,40 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
   }
 
   const triedCount = attemptedCount || keyCandidates.length;
-  if (sawRateLimit && !sawAuthError) {
-    console.error("[api/ai] RATE_LIMITED colo=" + cfColo + " tried=" + triedCount + " detail=" + lastErrorMsg);
-    return {
-      ok: false,
-      status: 429,
-      errorCode: "RATE_LIMITED",
-      colo: cfColo,
-      serverKeyCount: serverKeyCount,
-      model: GEMINI_MODEL,
-      attemptedCount: triedCount,
-      error: FRIENDLY_AI_MAINTENANCE_MSG
-    };
+  let errorCode = "NETWORK_ERROR";
+  let responseStatus = 502;
+
+  if (sawRateLimit && (!sawInvalidKeyOrRequest || lastProviderStatus === 429)) {
+    errorCode = "RATE_LIMIT_OR_QUOTA";
+    responseStatus = 429;
+  } else if (sawInvalidKeyOrRequest) {
+    errorCode = "INVALID_KEY_OR_REQUEST";
+    responseStatus = 502;
+  } else if (lastFailureKind === "http" && typeof lastProviderStatus === "number") {
+    errorCode = "HTTP_" + lastProviderStatus;
+    responseStatus = 502;
+  } else if (sawNetworkError || lastFailureKind === "network") {
+    errorCode = "NETWORK_ERROR";
+    responseStatus = 502;
   }
-  if (sawAuthError) {
-    console.error("[api/ai] AUTH_ERROR colo=" + cfColo + " tried=" + triedCount + " detail=" + lastErrorMsg);
-    return {
-      ok: false,
-      status: 502,
-      errorCode: "AUTH_ERROR",
-      colo: cfColo,
-      serverKeyCount: serverKeyCount,
-      model: GEMINI_MODEL,
-      attemptedCount: triedCount,
-      error: FRIENDLY_AI_MAINTENANCE_MSG
-    };
-  }
-  console.error("[api/ai] UPSTREAM_ERROR colo=" + cfColo + " tried=" + triedCount + " detail=" + lastErrorMsg);
+
+  console.error(
+    "[api/ai] " + errorCode +
+    " colo=" + cfColo +
+    " model=" + GEMINI_MODEL +
+    " providerStatus=" + String(lastProviderStatus) +
+    " tried=" + triedCount +
+    " detail=" + lastErrorMsg
+  );
+
   return {
     ok: false,
-    status: 502,
-    errorCode: "UPSTREAM_ERROR",
+    status: responseStatus,
+    errorCode: errorCode,
     colo: cfColo,
     serverKeyCount: serverKeyCount,
     model: GEMINI_MODEL,
+    providerStatus: lastProviderStatus,
     attemptedCount: triedCount,
     error: FRIENDLY_AI_MAINTENANCE_MSG
   };
@@ -1449,8 +1486,7 @@ export async function onRequestOptions(context) {
 export async function onRequestPost(context) {
   const { request, env } = context;
   const corsHeaders = buildCorsHeaders(request);
-  const cfColo = (request.cf && request.cf.colo) ? String(request.cf.colo) : "unknown";
-  const cfPlacement = request.headers.get("cf-placement") || "";
+  const cfColo = request.cf?.colo || "unknown";
 
   // 1. Kiểm tra Origin / Referer hợp lệ
   if (!isAllowedOriginOrReferer(request)) {
@@ -1464,16 +1500,16 @@ export async function onRequestPost(context) {
   // 2. Gom danh sách Gemini API Key hoàn toàn từ biến môi trường phía server (GEMINI_API_KEYS + GEMINI_API_KEY)
   const serverKeys = collectServerGeminiKeys(env);
   if (serverKeys.length === 0) {
-    console.error("[api/ai] MISSING_GEMINI_API_KEY colo=" + cfColo);
+    console.error("[api/ai] NO_SERVER_KEYS colo=" + cfColo + " model=" + GEMINI_MODEL);
     return jsonResponse(
       {
         ok: false,
         error: FRIENDLY_AI_MAINTENANCE_MSG,
-        code: "MISSING_GEMINI_API_KEY",
-        errorCode: "MISSING_GEMINI_API_KEY",
+        errorCode: "NO_SERVER_KEYS",
         colo: cfColo,
         serverKeyCount: 0,
-        model: GEMINI_MODEL
+        model: GEMINI_MODEL,
+        providerStatus: null
       },
       503,
       corsHeaders
@@ -1580,17 +1616,12 @@ export async function onRequestPost(context) {
     const errBody = {
       ok: false,
       error: failoverOutcome.error || FRIENDLY_AI_MAINTENANCE_MSG,
-      errorCode: failoverOutcome.errorCode || "UPSTREAM_ERROR",
+      errorCode: failoverOutcome.errorCode || "NETWORK_ERROR",
       colo: failoverOutcome.colo || cfColo,
       serverKeyCount: serverKeys.length,
-      model: GEMINI_MODEL
+      model: GEMINI_MODEL,
+      providerStatus: failoverOutcome.providerStatus ?? null
     };
-    if (failoverOutcome.diagnostic) {
-      errBody.diagnostic = failoverOutcome.diagnostic;
-    }
-    if (cfPlacement) {
-      errBody.placement = cfPlacement;
-    }
     return jsonResponse(
       errBody,
       failoverOutcome.status || 502,
@@ -1618,7 +1649,9 @@ export async function onRequestPost(context) {
         error: FRIENDLY_AI_MAINTENANCE_MSG,
         errorCode: "EMPTY_RESPONSE",
         colo: cfColo,
-        model: GEMINI_MODEL
+        serverKeyCount: serverKeys.length,
+        model: GEMINI_MODEL,
+        providerStatus: 200
       },
       502,
       corsHeaders
