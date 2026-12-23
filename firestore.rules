@@ -137,7 +137,40 @@ service cloud.firestore {
       allow read, update, delete: if false;
     }
 
-    // 8. Khóa toàn bộ các đường dẫn khác không nằm trong thiết kế
+    // 8. Phòng chat học tập Cộng đồng realtime giữa sinh viên: community_messages/{msgId}
+    match /community_messages/{msgId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null
+        && request.resource.data.keys().hasOnly(['uid', 'authorName', 'major', 'text', 'replyTo', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() >= 1
+        && request.resource.data.text.size() <= 400
+        && request.resource.data.authorName is string
+        && request.resource.data.authorName.size() >= 1
+        && request.resource.data.authorName.size() <= 80
+        && ('major' in request.resource.data
+          && request.resource.data.major is string
+          && request.resource.data.major.size() <= 120)
+        && ('replyTo' in request.resource.data
+          && (request.resource.data.replyTo == null
+            || (request.resource.data.replyTo is map
+              && request.resource.data.replyTo.keys().hasOnly(['id', 'authorName', 'text'])
+              && request.resource.data.replyTo.id is string
+              && request.resource.data.replyTo.id.size() >= 1
+              && request.resource.data.replyTo.id.size() <= 120
+              && request.resource.data.replyTo.authorName is string
+              && request.resource.data.replyTo.authorName.size() >= 1
+              && request.resource.data.replyTo.authorName.size() <= 80
+              && request.resource.data.replyTo.text is string
+              && request.resource.data.replyTo.text.size() <= 200)))
+        && ('createdAt' in request.resource.data
+          && request.resource.data.createdAt == request.time);
+      allow update: if false;
+      allow delete: if request.auth != null && resource.data.uid == request.auth.uid;
+    }
+
+    // 9. Khóa toàn bộ các đường dẫn khác không nằm trong thiết kế
     match /{document=**} {
       allow read, write: if false;
     }

@@ -9626,3 +9626,493 @@ html[data-theme="dark"] {
 .support-terms-body .support-modal-footer {
   margin-top: 0.6rem;
 }
+
+/* ==========================================================================
+   22. TAB CỘNG ĐỒNG (CHAT HỌC TẬP REALTIME) GỘP CHUNG CỬA SỔ VỚI CÚ PHI
+   ========================================================================== */
+
+/* 22A. Thanh chuyển 2 tab trên đỉnh khung chat (Popup & 6. Bạn Đồng Hành) */
+.chat-window-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  padding: 0.42rem 0.65rem;
+  background-color: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.chat-window-tabs.is-companion-tabs {
+  padding: 0.55rem 1rem;
+}
+
+.chat-window-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.38rem;
+  min-height: 34px;
+  padding: 0.35rem 0.65rem;
+  border-radius: 9px;
+  border: 1px solid transparent;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.81rem;
+  font-weight: 700;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color var(--transition), color var(--transition), border-color var(--transition), box-shadow var(--transition);
+}
+
+.chat-window-tabs.is-companion-tabs .chat-window-tab-btn {
+  min-height: 38px;
+  font-size: 0.85rem;
+}
+
+.chat-window-tab-btn:hover:not(.is-active) {
+  background-color: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.chat-window-tab-btn.is-active {
+  background-color: var(--bg-card);
+  color: var(--color-primary-active);
+  border-color: var(--border-pathway);
+  box-shadow: var(--shadow-xs);
+  font-weight: 800;
+}
+
+html[data-theme="dark"] .chat-window-tab-btn.is-active {
+  color: #93C5FD;
+  border-color: rgba(96, 165, 250, 0.38);
+}
+
+.chat-window-tab-btn:focus-visible {
+  outline: 2px solid var(--color-primary-active);
+  outline-offset: 1px;
+}
+
+.chat-tab-pane {
+  display: none;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.chat-tab-pane.is-active {
+  display: flex;
+}
+
+.chat-tab-pane[hidden],
+.community-reply-preview[hidden],
+.ai-tutor-icon-btn[hidden] {
+  display: none !important;
+}
+
+/* 22B. Thanh thông báo ghim trên đầu Tab Cộng đồng */
+.community-pinned-notice {
+  display: flex;
+  align-items: center;
+  gap: 0.42rem;
+  padding: 0.45rem 0.85rem;
+  background-color: var(--color-primary-soft);
+  border-bottom: 1px solid var(--border-pathway);
+  color: var(--color-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+
+.community-pinned-notice.is-companion-notice {
+  padding: 0.55rem max(1.25rem, calc((100% - 860px) / 2));
+  font-size: 0.78rem;
+}
+
+.community-pinned-icon {
+  flex-shrink: 0;
+  font-size: 0.82rem;
+}
+
+/* 22C. Danh sách tin nhắn Cộng đồng & trạng thái trống/đang tải */
+.community-messages-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0.85rem 0.85rem 0.95rem;
+  background-color: var(--bg-canvas);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  scroll-behavior: auto;
+}
+
+.community-messages-list.is-companion-scroll {
+  padding: 1.1rem max(1.25rem, calc((100% - 860px) / 2));
+  gap: 0.75rem;
+}
+
+.community-state-box {
+  margin: auto 0;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.83rem;
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.community-state-icon {
+  font-size: 1.65rem;
+  line-height: 1;
+}
+
+.community-state-title {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--text-main);
+}
+
+/* 22D. Thẻ tin nhắn sinh viên (Avatar hash theo uid, chuyên ngành, trích dẫn, nút hành động) */
+.community-msg-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.62rem;
+  padding: 0.68rem 0.78rem;
+  border-radius: 13px;
+  background-color: var(--bg-card);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.25s ease, background-color 0.25s ease;
+}
+
+.community-msg-item.is-own {
+  border-color: var(--border-pathway);
+  background: linear-gradient(180deg, var(--bg-card) 0%, var(--color-primary-soft) 190%);
+}
+
+.community-msg-item.is-flash-highlight {
+  border-color: var(--color-primary-active);
+  box-shadow: 0 0 0 2px var(--color-primary-soft);
+}
+
+.community-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: #FFFFFF;
+  font-size: 0.86rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  user-select: none;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.16);
+}
+
+.community-msg-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.community-msg-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.45rem;
+  line-height: 1.25;
+}
+
+.community-author-name {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text-main);
+  max-width: 190px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.community-self-tag {
+  font-size: 0.66rem;
+  font-weight: 800;
+  padding: 0.06rem 0.4rem;
+  border-radius: 999px;
+  background-color: var(--color-primary-soft);
+  color: var(--color-primary-active);
+}
+
+html[data-theme="dark"] .community-self-tag {
+  color: #93C5FD;
+}
+
+.community-major-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  padding: 0.08rem 0.46rem;
+  border-radius: 999px;
+  background-color: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-secondary);
+  max-width: 185px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.community-msg-time {
+  margin-left: auto;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.community-quote-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  padding: 0.36rem 0.58rem;
+  border-radius: 8px;
+  border-left: 3px solid var(--color-primary-active);
+  background-color: var(--bg-subtle);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: background-color var(--transition);
+}
+
+.community-quote-box:hover {
+  background-color: var(--bg-hover);
+}
+
+.community-quote-author {
+  font-weight: 800;
+  color: var(--color-primary);
+  font-size: 0.73rem;
+}
+
+.community-quote-text {
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.community-msg-text {
+  font-size: 0.85rem;
+  line-height: 1.55;
+  color: var(--text-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.community-messages-list.is-companion-scroll .community-msg-text {
+  font-size: 0.89rem;
+}
+
+.community-msg-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  margin-top: 0.1rem;
+}
+
+.community-action-btn {
+  padding: 0.12rem 0.42rem;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.73rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color var(--transition), background-color var(--transition);
+}
+
+.community-action-btn:hover {
+  color: var(--color-primary-active);
+  background-color: var(--bg-hover);
+}
+
+.community-action-btn.is-delete:hover {
+  color: var(--color-danger);
+  background-color: var(--color-danger-soft);
+}
+
+/* 22E. Thanh Preview Trả lời & Khung nhập tin nhắn kèm bộ đếm 0/400 */
+.community-reply-preview {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.75rem;
+  background-color: var(--bg-subtle);
+  border-top: 1px solid var(--border-color);
+  border-left: 3px solid var(--color-primary-active);
+  font-size: 0.76rem;
+  flex-shrink: 0;
+}
+
+.community-reply-preview.is-companion-reply {
+  padding: 0.5rem max(1.25rem, calc((100% - 860px) / 2));
+}
+
+.community-reply-preview-body {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 0.32rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.community-reply-preview-label {
+  color: var(--color-primary);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.community-reply-preview-text {
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.community-reply-cancel-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid var(--border-color);
+  background-color: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: 0.95rem;
+  font-weight: 800;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: all var(--transition);
+}
+
+.community-reply-cancel-btn:hover {
+  color: var(--color-danger);
+  border-color: var(--color-danger);
+  background-color: var(--color-danger-soft);
+}
+
+.community-input-bar {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  padding: 0.62rem 0.75rem;
+  background-color: var(--bg-card);
+  border-top: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+
+.community-input-bar.is-companion-input {
+  gap: 0.6rem;
+  padding: 0.75rem max(1.25rem, calc((100% - 860px) / 2));
+}
+
+.community-input-field-wrap {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.community-textarea {
+  width: 100%;
+  min-height: 44px;
+  max-height: 112px;
+  padding: 10px 54px 10px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
+  background-color: var(--bg-input);
+  color: var(--text-main);
+  font-family: inherit;
+  font-size: 0.85rem;
+  line-height: 1.45;
+  resize: none;
+  overflow-y: hidden;
+  box-sizing: border-box;
+  outline: none;
+  transition: border-color var(--transition), background-color var(--transition);
+}
+
+.community-input-bar.is-companion-input .community-textarea {
+  max-height: 132px;
+  border-radius: 11px;
+  font-size: 0.88rem;
+}
+
+.community-textarea:focus {
+  border-color: var(--color-primary-active);
+  background-color: var(--bg-input-focus);
+}
+
+.community-char-counter {
+  position: absolute;
+  right: 9px;
+  bottom: 7px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  background-color: var(--bg-input);
+  padding: 0 3px;
+  border-radius: 4px;
+}
+
+.community-textarea:focus + .community-char-counter {
+  background-color: var(--bg-input-focus);
+}
+
+.community-char-counter.is-near-limit {
+  color: var(--color-gold);
+}
+
+.community-char-counter.is-at-limit {
+  color: var(--color-danger);
+}
+
+.community-send-btn {
+  min-width: 66px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 22F. Căn lề chuẩn khi Popup Hỏi Cú Phi phóng to toàn màn hình */
+.ai-tutor-panel.is-fullscreen .chat-window-tabs.is-popup-tabs,
+.ai-tutor-panel.is-fullscreen .community-pinned-notice,
+.ai-tutor-panel.is-fullscreen .community-reply-preview,
+.ai-tutor-panel.is-fullscreen .community-input-bar {
+  padding-left: max(1.25rem, calc((100% - 920px) / 2));
+  padding-right: max(1.25rem, calc((100% - 920px) / 2));
+}
+
+.ai-tutor-panel.is-fullscreen .community-messages-list {
+  padding: 1.2rem max(1.25rem, calc((100% - 920px) / 2));
+  gap: 0.8rem;
+}

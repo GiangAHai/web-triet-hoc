@@ -30,7 +30,13 @@ import {
   setDoc,
   getDoc,
   getDocs,
+  addDoc,
+  deleteDoc,
   collection,
+  query,
+  orderBy,
+  limit,
+  onSnapshot,
   writeBatch,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
@@ -169,6 +175,7 @@ export async function loginWithGooglePopup() {
  */
 export async function logoutStudent() {
   try {
+    cleanupActiveCommunityListener();
     if (auth) {
       await signOut(auth);
     }
@@ -302,6 +309,7 @@ export async function deleteStudentAccount() {
   let dataAlreadyWiped = false;
 
   try {
+    cleanupActiveCommunityListener();
     if (await isSignInStaleForSensitiveAction(user)) {
       await reauthenticateWithPopup(auth.currentUser, googleProvider);
     }
@@ -856,4 +864,203 @@ export async function saveProgressionStateToFirestore(uid, progressionData) {
     console.error("[Firestore Write Error] Không thể lưu trạng thái mở khóa lộ trình:", err);
     return false;
   }
+}
+
+/* ============================================================================
+   15. PHÒNG CHAT CỘNG ĐỒNG REALTIME GIỮA SINH VIÊN (community_messages)
+   - Tối ưu quota Firebase Spark: luôn giới hạn limit(40) theo createdAt desc,
+     đảm bảo tại mọi thời điểm chỉ có tối đa 1 onSnapshot đang hoạt động.
+   ============================================================================ */
+const COMMUNITY_MESSAGES_COLLECTION = "community_messages";
+const COMMUNITY_MESSAGES_QUERY_LIMIT = 40;
+const COMMUNITY_MESSAGE_MAX_LEN = 400;
+
+let activeCommunityUnsubscribe = null;
+
+function cleanupActiveCommunityListener() {
+  if (typeof activeCommunityUnsubscribe === "function") {
+    const prevUnsub = activeCommunityUnsubscribe;
+    activeCommunityUnsubscribe = null;
+    try {
+      prevUnsub();
+    } catch (e) {
+      console.warn("[Community Chat] Lỗi khi đóng listener cũ:", e);
+    }
+  }
+}
+
+/**
+ * Mở kết nối realtime tới 40 tin nhắn gần nhất trong community_messages.
+ * Nếu đang có listener cũ thì tự động hủy trước khi đăng ký mới để tránh trùng lặp.
+ * @param {(messages: Array) => void} onUpdate - Nhận mảng tin nhắn đã sắp xếp tăng dần theo thời gian (cũ -> mới)
+ * @param {(error: Error) => void} [onError] - Callback xử lý lỗi
+ * @returns {Function} Hàm unsubscribe() để ngắt kết nối ngay khi đóng tab/popup
+ */
+export function subscribeCommunityMessages(onUpdate, onError) {
+  cleanupActiveCommunityListener();
+
+  const user = getCurrentUser();
+  if (!db || !user || !user.uid) {
+    if (typeof onError === "function") {
+      onError(new Error("Phiên đăng nhập chưa sẵn sàng để kết nối phòng Cộng đồng."));
+    }
+    return function () {};
+  }
+
+  const messagesQuery = query(
+    collection(db, COMMUNITY_MESSAGES_COLLECTION),
+    orderBy("createdAt", "desc"),
+    limit(COMMUNITY_MESSAGES_QUERY_LIMIT)
+  );
+
+  const rawUnsub = onSnapshot(
+    messagesQuery,
+    function (snapshot) {
+      const items = [];
+      snapshot.forEach(function (docSnap) {
+        const d = docSnap.data() || {};
+        let createdAtMs = 0;
+        if (d.createdAt && typeof d.createdAt.toMillis === "function") {
+          createdAtMs = d.createdAt.toMillis();
+        } else if (d.createdAt && typeof d.createdAt.seconds === "number") {
+          createdAtMs = d.createdAt.seconds * 1000;
+        } else {
+          createdAtMs = Date.now();
+        }
+
+        let cleanReply = null;
+        if (d.replyTo && typeof d.replyTo === "object") {
+          const rId = String(d.replyTo.id || "").trim().slice(0, 120);
+          const rAuthor = String(d.replyTo.authorName || "").trim().slice(0, 80);
+          const rText = String(d.replyTo.text || "").trim().slice(0, 200);
+          if (rId && rAuthor) {
+            cleanReply = {
+              id: rId,
+              authorName: rAuthor,
+              text: rText
+            };
+          }
+        }
+
+        const rawName = String(d.authorName || "").trim().slice(0, 80);
+        items.push({
+          id: docSnap.id,
+          uid: String(d.uid || ""),
+          authorName: rawName || "Sinh viên",
+          major: String(d.major || "").trim().slice(0, 120),
+          text: String(d.text || "").slice(0, COMMUNITY_MESSAGE_MAX_LEN),
+          replyTo: cleanReply,
+          createdAtMs: createdAtMs,
+          isPending: Boolean(docSnap.metadata && docSnap.metadata.hasPendingWrites)
+        });
+      });
+
+      // Query lấy 40 tin mới nhất theo createdAt desc -> đảo ngược để hiển thị cũ ở trên, mới ở dưới
+      items.reverse();
+      if (typeof onUpdate === "function") {
+        onUpdate(items);
+      }
+    },
+    function (err) {
+      console.error("[Community Chat Snapshot Error]", err);
+      if (typeof onError === "function") {
+        onError(err);
+      }
+    }
+  );
+
+  let isClosed = false;
+  const safeUnsubscribe = function () {
+    if (isClosed) return;
+    isClosed = true;
+    if (activeCommunityUnsubscribe === safeUnsubscribe) {
+      activeCommunityUnsubscribe = null;
+    }
+    try {
+      rawUnsub();
+    } catch (e) {
+      console.warn("[Community Chat] Lỗi khi hủy đăng ký onSnapshot:", e);
+    }
+  };
+
+  activeCommunityUnsubscribe = safeUnsubscribe;
+  return safeUnsubscribe;
+}
+
+/**
+ * Gửi một tin nhắn mới lên phòng chat Cộng đồng (khớp chặt chẽ với firestore.rules).
+ * @param {{ text: string, major?: string, replyTo?: { id: string, authorName: string, text: string } | null }} params
+ * @returns {Promise<{ id: string }>}
+ */
+export async function sendCommunityMessage(params) {
+  const user = getCurrentUser();
+  if (!db || !user || !user.uid) {
+    throw new Error("Bạn cần đăng nhập để gửi tin nhắn vào Cộng đồng.");
+  }
+
+  const opts = params || {};
+  const cleanText = String(opts.text == null ? "" : opts.text)
+    .replace(/\r\n/g, "\n")
+    .trim();
+
+  if (!cleanText) {
+    throw new Error("Nội dung tin nhắn không được để trống.");
+  }
+  if (cleanText.length > COMMUNITY_MESSAGE_MAX_LEN) {
+    throw new Error("Tin nhắn không được vượt quá " + COMMUNITY_MESSAGE_MAX_LEN + " ký tự.");
+  }
+
+  const fallbackEmailPrefix = user.email ? String(user.email).split("@")[0] : "";
+  const authorName = (String(user.displayName || fallbackEmailPrefix || "Sinh viên").trim() || "Sinh viên").slice(0, 80);
+
+  const rawMajor = String(opts.major || "").trim();
+  const cleanMajor = (rawMajor && rawMajor !== "Chung (Tất cả ngành)")
+    ? rawMajor.slice(0, 120)
+    : "";
+
+  let cleanReplyTo = null;
+  if (opts.replyTo && typeof opts.replyTo === "object" && opts.replyTo.id) {
+    const rId = String(opts.replyTo.id || "").trim().slice(0, 120);
+    const rAuthor = (String(opts.replyTo.authorName || "Sinh viên").trim() || "Sinh viên").slice(0, 80);
+    const rText = String(opts.replyTo.text || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 160);
+    if (rId) {
+      cleanReplyTo = {
+        id: rId,
+        authorName: rAuthor,
+        text: rText
+      };
+    }
+  }
+
+  const docRef = await addDoc(collection(db, COMMUNITY_MESSAGES_COLLECTION), {
+    uid: user.uid,
+    authorName: authorName,
+    major: cleanMajor,
+    text: cleanText,
+    replyTo: cleanReplyTo,
+    createdAt: serverTimestamp()
+  });
+
+  return { id: docRef.id };
+}
+
+/**
+ * Xóa một tin nhắn Cộng đồng do chính người dùng hiện tại gửi.
+ * @param {string} messageId
+ * @returns {Promise<boolean>}
+ */
+export async function deleteCommunityMessage(messageId) {
+  const user = getCurrentUser();
+  if (!db || !user || !user.uid) {
+    throw new Error("Bạn cần đăng nhập để xóa tin nhắn.");
+  }
+  const cleanId = String(messageId || "").trim();
+  if (!cleanId) {
+    throw new Error("Không tìm thấy mã tin nhắn cần xóa.");
+  }
+  await deleteDoc(doc(db, COMMUNITY_MESSAGES_COLLECTION, cleanId));
+  return true;
 }

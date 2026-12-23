@@ -1271,47 +1271,108 @@
               </aside>
 
               <div class="companion-chat-stage">
-                <div class="companion-chat-header">
-                  <div class="companion-chat-header-info">
-                    <div class="companion-chat-title" id="companion-context-title">
-                      Đang học cùng Cú Phi: Chương 1 • Mục I
+                <div class="chat-window-tabs is-companion-tabs" id="companion-chat-tabs" role="tablist" aria-label="Chuyển đổi giữa Trợ lý Cú Phi và Cộng đồng">
+                  <button
+                    type="button"
+                    class="chat-window-tab-btn is-active"
+                    id="companion-tab-btn-cuphi"
+                    role="tab"
+                    aria-selected="true"
+                    aria-controls="companion-pane-cuphi"
+                    data-chat-tab="cuphi"
+                  >
+                    🦉 Trợ lý Cú Phi
+                  </button>
+                  <button
+                    type="button"
+                    class="chat-window-tab-btn"
+                    id="companion-tab-btn-community"
+                    role="tab"
+                    aria-selected="false"
+                    aria-controls="companion-pane-community"
+                    data-chat-tab="community"
+                  >
+                    👥 Cộng đồng
+                  </button>
+                </div>
+
+                <div class="chat-tab-pane is-active" id="companion-pane-cuphi" role="tabpanel" aria-labelledby="companion-tab-btn-cuphi">
+                  <div class="companion-chat-header">
+                    <div class="companion-chat-header-info">
+                      <div class="companion-chat-title" id="companion-context-title">
+                        Đang học cùng Cú Phi: Chương 1 • Mục I
+                      </div>
+                      <div class="companion-chat-sub" id="companion-context-sub">
+                        Giáo trình Bộ GD&amp;ĐT (2021)
+                      </div>
                     </div>
-                    <div class="companion-chat-sub" id="companion-context-sub">
-                      Giáo trình Bộ GD&amp;ĐT (2021)
-                    </div>
+                    <button type="button" class="btn btn-secondary btn-sm companion-open-lesson-btn" id="companion-open-lesson-btn">
+                      📖 Mở tài liệu bài này
+                    </button>
                   </div>
-                  <button type="button" class="btn btn-secondary btn-sm companion-open-lesson-btn" id="companion-open-lesson-btn">
-                    📖 Mở tài liệu bài này
-                  </button>
+
+                  <div class="companion-messages-scroll" id="companion-messages" aria-live="polite"></div>
+
+                  <div class="companion-chips-bar" id="companion-chips" aria-label="Gợi ý câu hỏi nhanh trong Bạn Đồng Hành">
+                    <button type="button" class="ai-tutor-chip-btn" data-companion-chip="Cú Phi tóm tắt dễ hiểu mục đang học giúp mình nhé">
+                      🦉 Tóm tắt dễ hiểu mục này
+                    </button>
+                    <button type="button" class="ai-tutor-chip-btn" data-companion-chip="Cho mình ví dụ thực tiễn Việt Nam cho mục đang học">
+                      🇻🇳 Ví dụ thực tiễn Việt Nam
+                    </button>
+                    <button type="button" class="ai-tutor-chip-btn" data-companion-chip="Cú Phi đố mình 1 câu vận dụng để kiểm tra hiểu bài">
+                      🎯 Đố mình 1 câu vận dụng
+                    </button>
+                  </div>
+
+                  <form class="companion-input-bar" id="companion-form">
+                    <textarea
+                      id="companion-input"
+                      class="companion-textarea"
+                      rows="1"
+                      maxlength="2000"
+                      placeholder="Nhắn hỏi bài, xin ví dụ hoặc tâm sự cùng Cú Phi... (Enter gửi, Shift+Enter xuống dòng)"
+                      aria-label="Nhập câu hỏi gửi Cú Phi trong trang Bạn Đồng Hành"
+                    ></textarea>
+                    <button type="submit" class="ai-tutor-send-btn" id="companion-send-btn" aria-label="Gửi tin nhắn cho Cú Phi">
+                      Gửi ↑
+                    </button>
+                  </form>
                 </div>
 
-                <div class="companion-messages-scroll" id="companion-messages" aria-live="polite"></div>
+                <div class="chat-tab-pane" id="companion-pane-community" role="tabpanel" aria-labelledby="companion-tab-btn-community" hidden>
+                  <div class="community-pinned-notice is-companion-notice" id="companion-community-notice" role="note">
+                    <span class="community-pinned-icon" aria-hidden="true">📌</span>
+                    <span>Trao đổi bài tập &amp; kinh nghiệm ôn thi PHI1001 văn minh • Hiển thị 40 tin nhắn gần nhất</span>
+                  </div>
 
-                <div class="companion-chips-bar" id="companion-chips" aria-label="Gợi ý câu hỏi nhanh trong Bạn Đồng Hành">
-                  <button type="button" class="ai-tutor-chip-btn" data-companion-chip="Cú Phi tóm tắt dễ hiểu mục đang học giúp mình nhé">
-                    🦉 Tóm tắt dễ hiểu mục này
-                  </button>
-                  <button type="button" class="ai-tutor-chip-btn" data-companion-chip="Cho mình ví dụ thực tiễn Việt Nam cho mục đang học">
-                    🇻🇳 Ví dụ thực tiễn Việt Nam
-                  </button>
-                  <button type="button" class="ai-tutor-chip-btn" data-companion-chip="Cú Phi đố mình 1 câu vận dụng để kiểm tra hiểu bài">
-                    🎯 Đố mình 1 câu vận dụng
-                  </button>
+                  <div class="community-messages-list is-companion-scroll" id="companion-community-messages" aria-live="polite"></div>
+
+                  <div class="community-reply-preview is-companion-reply" id="companion-community-reply-preview" hidden>
+                    <div class="community-reply-preview-body">
+                      <span class="community-reply-preview-label">Đang trả lời <strong id="companion-community-reply-author"></strong>:</span>
+                      <span class="community-reply-preview-text" id="companion-community-reply-text"></span>
+                    </div>
+                    <button type="button" class="community-reply-cancel-btn" id="companion-community-reply-cancel" title="Hủy trả lời" aria-label="Hủy trả lời">×</button>
+                  </div>
+
+                  <form class="community-input-bar is-companion-input" id="companion-community-form">
+                    <div class="community-input-field-wrap">
+                      <textarea
+                        id="companion-community-input"
+                        class="community-textarea"
+                        rows="1"
+                        maxlength="400"
+                        placeholder="Chia sẻ câu hỏi, kinh nghiệm ôn tập PHI1001 cùng cộng đồng... (Enter gửi, Shift+Enter xuống dòng)"
+                        aria-label="Nhập tin nhắn thảo luận cộng đồng"
+                      ></textarea>
+                      <span class="community-char-counter" id="companion-community-char-count" aria-live="off">0/400</span>
+                    </div>
+                    <button type="submit" class="ai-tutor-send-btn community-send-btn" id="companion-community-send-btn" aria-label="Gửi tin nhắn cộng đồng">
+                      Gửi ↑
+                    </button>
+                  </form>
                 </div>
-
-                <form class="companion-input-bar" id="companion-form">
-                  <textarea
-                    id="companion-input"
-                    class="companion-textarea"
-                    rows="1"
-                    maxlength="2000"
-                    placeholder="Nhắn hỏi bài, xin ví dụ hoặc tâm sự cùng Cú Phi... (Enter gửi, Shift+Enter xuống dòng)"
-                    aria-label="Nhập câu hỏi gửi Cú Phi trong trang Bạn Đồng Hành"
-                  ></textarea>
-                  <button type="submit" class="ai-tutor-send-btn" id="companion-send-btn" aria-label="Gửi tin nhắn cho Cú Phi">
-                    Gửi ↑
-                  </button>
-                </form>
               </div>
             </div>
           </section>
@@ -2063,7 +2124,7 @@
         <div class="ai-tutor-header-info">
           <div class="ai-tutor-avatar cuphi-header-avatar" id="ai-tutor-header-avatar" aria-hidden="true"></div>
           <div class="ai-tutor-title-group">
-            <span class="ai-tutor-title">Cú Phi • Trợ giảng Triết học</span>
+            <span class="ai-tutor-title" id="ai-tutor-header-title">Cú Phi • Trợ giảng Triết học</span>
             <span class="ai-tutor-context-badge" id="ai-tutor-context-badge">Đang bám sát: Chuyên đề 1</span>
           </div>
         </div>
@@ -2087,52 +2148,113 @@
         </div>
       </div>
 
-      <div class="ai-tutor-major-bar">
-        <label for="ai-tutor-major-select" class="ai-tutor-major-label">🎓 Chuyên ngành:</label>
-        <select id="ai-tutor-major-select" class="ai-tutor-major-select" aria-label="Chọn chuyên ngành học trong khung Trợ giảng AI">
-          <option value="Chung (Tất cả ngành)">Chung (Tất cả ngành)</option>
-          <option value="Công nghệ thông tin">Công nghệ thông tin</option>
-          <option value="Kinh tế - Quản trị">Kinh tế - Quản trị</option>
-          <option value="Luật học">Luật học</option>
-          <option value="Sư phạm">Sư phạm</option>
-          <option value="Y - Dược">Y - Dược</option>
-          <option value="Kỹ thuật - Công nghệ">Kỹ thuật - Công nghệ</option>
-          <option value="Khoa học Xã hội & Nhân văn">Khoa học Xã hội &amp; Nhân văn</option>
-        </select>
-        <div class="ai-tutor-subbar-tools">
-          <button type="button" class="ai-tutor-open-companion-btn" id="ai-tutor-open-companion-btn" title="Chuyển sang trang 6. Bạn Đồng Hành toàn màn hình">
-            Mở 6. Bạn Đồng Hành ↗
+      <div class="chat-window-tabs is-popup-tabs" id="popup-chat-tabs" role="tablist" aria-label="Chuyển đổi giữa Trợ lý Cú Phi và Cộng đồng">
+        <button
+          type="button"
+          class="chat-window-tab-btn is-active"
+          id="popup-tab-btn-cuphi"
+          role="tab"
+          aria-selected="true"
+          aria-controls="popup-pane-cuphi"
+          data-chat-tab="cuphi"
+        >
+          🦉 Trợ lý Cú Phi
+        </button>
+        <button
+          type="button"
+          class="chat-window-tab-btn"
+          id="popup-tab-btn-community"
+          role="tab"
+          aria-selected="false"
+          aria-controls="popup-pane-community"
+          data-chat-tab="community"
+        >
+          👥 Cộng đồng
+        </button>
+      </div>
+
+      <div class="chat-tab-pane is-active" id="popup-pane-cuphi" role="tabpanel" aria-labelledby="popup-tab-btn-cuphi">
+        <div class="ai-tutor-major-bar">
+          <label for="ai-tutor-major-select" class="ai-tutor-major-label">🎓 Chuyên ngành:</label>
+          <select id="ai-tutor-major-select" class="ai-tutor-major-select" aria-label="Chọn chuyên ngành học trong khung Trợ giảng AI">
+            <option value="Chung (Tất cả ngành)">Chung (Tất cả ngành)</option>
+            <option value="Công nghệ thông tin">Công nghệ thông tin</option>
+            <option value="Kinh tế - Quản trị">Kinh tế - Quản trị</option>
+            <option value="Luật học">Luật học</option>
+            <option value="Sư phạm">Sư phạm</option>
+            <option value="Y - Dược">Y - Dược</option>
+            <option value="Kỹ thuật - Công nghệ">Kỹ thuật - Công nghệ</option>
+            <option value="Khoa học Xã hội & Nhân văn">Khoa học Xã hội &amp; Nhân văn</option>
+          </select>
+          <div class="ai-tutor-subbar-tools">
+            <button type="button" class="ai-tutor-open-companion-btn" id="ai-tutor-open-companion-btn" title="Chuyển sang trang 6. Bạn Đồng Hành toàn màn hình">
+              Mở 6. Bạn Đồng Hành ↗
+            </button>
+          </div>
+        </div>
+
+        <div class="ai-tutor-messages" id="ai-tutor-messages" aria-live="polite"></div>
+
+        <div class="ai-tutor-chips" id="ai-tutor-chips" aria-label="Gợi ý câu hỏi nhanh">
+          <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi tóm tắt dễ hiểu mục đang học giúp mình nhé">
+            🦉 Tóm tắt mục này
+          </button>
+          <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cho mình ví dụ thực tiễn Việt Nam cho mục đang học">
+            🇻🇳 Ví dụ thực tiễn VN
+          </button>
+          <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi đố mình 1 câu vận dụng để kiểm tra hiểu bài">
+            🎯 Đố 1 câu vận dụng
           </button>
         </div>
+
+        <form class="ai-tutor-input-bar" id="ai-tutor-form">
+          <textarea
+            id="ai-tutor-input"
+            class="ai-tutor-textarea"
+            rows="1"
+            maxlength="2000"
+            placeholder="Nhắn hỏi bài hoặc tâm sự cùng Cú Phi..."
+            aria-label="Nhập câu hỏi gửi Cú Phi"
+          ></textarea>
+          <button type="submit" class="ai-tutor-send-btn" id="ai-tutor-send-btn" aria-label="Gửi câu hỏi">
+            Gửi ↑
+          </button>
+        </form>
       </div>
 
-      <div class="ai-tutor-messages" id="ai-tutor-messages" aria-live="polite"></div>
+      <div class="chat-tab-pane" id="popup-pane-community" role="tabpanel" aria-labelledby="popup-tab-btn-community" hidden>
+        <div class="community-pinned-notice" id="popup-community-notice" role="note">
+          <span class="community-pinned-icon" aria-hidden="true">📌</span>
+          <span>Trao đổi bài tập &amp; kinh nghiệm ôn thi PHI1001 văn minh • Hiển thị 40 tin nhắn gần nhất</span>
+        </div>
 
-      <div class="ai-tutor-chips" id="ai-tutor-chips" aria-label="Gợi ý câu hỏi nhanh">
-        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi tóm tắt dễ hiểu mục đang học giúp mình nhé">
-          🦉 Tóm tắt mục này
-        </button>
-        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cho mình ví dụ thực tiễn Việt Nam cho mục đang học">
-          🇻🇳 Ví dụ thực tiễn VN
-        </button>
-        <button type="button" class="ai-tutor-chip-btn" data-ai-chip="Cú Phi đố mình 1 câu vận dụng để kiểm tra hiểu bài">
-          🎯 Đố 1 câu vận dụng
-        </button>
+        <div class="community-messages-list" id="popup-community-messages" aria-live="polite"></div>
+
+        <div class="community-reply-preview" id="popup-community-reply-preview" hidden>
+          <div class="community-reply-preview-body">
+            <span class="community-reply-preview-label">Đang trả lời <strong id="popup-community-reply-author"></strong>:</span>
+            <span class="community-reply-preview-text" id="popup-community-reply-text"></span>
+          </div>
+          <button type="button" class="community-reply-cancel-btn" id="popup-community-reply-cancel" title="Hủy trả lời" aria-label="Hủy trả lời">×</button>
+        </div>
+
+        <form class="community-input-bar" id="popup-community-form">
+          <div class="community-input-field-wrap">
+            <textarea
+              id="popup-community-input"
+              class="community-textarea"
+              rows="1"
+              maxlength="400"
+              placeholder="Trao đổi bài tập, mẹo ôn thi PHI1001... (Enter gửi, Shift+Enter xuống dòng)"
+              aria-label="Nhập tin nhắn thảo luận cộng đồng"
+            ></textarea>
+            <span class="community-char-counter" id="popup-community-char-count" aria-live="off">0/400</span>
+          </div>
+          <button type="submit" class="ai-tutor-send-btn community-send-btn" id="popup-community-send-btn" aria-label="Gửi tin nhắn cộng đồng">
+            Gửi ↑
+          </button>
+        </form>
       </div>
-
-      <form class="ai-tutor-input-bar" id="ai-tutor-form">
-        <textarea
-          id="ai-tutor-input"
-          class="ai-tutor-textarea"
-          rows="1"
-          maxlength="2000"
-          placeholder="Nhắn hỏi bài hoặc tâm sự cùng Cú Phi..."
-          aria-label="Nhập câu hỏi gửi Cú Phi"
-        ></textarea>
-        <button type="submit" class="ai-tutor-send-btn" id="ai-tutor-send-btn" aria-label="Gửi câu hỏi">
-          Gửi ↑
-        </button>
-      </form>
     </div>
 
     <div class="cuphi-floating-dock" id="cuphi-floating-dock">

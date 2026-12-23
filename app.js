@@ -41,7 +41,10 @@ import {
   loadAiChatHistoryFromFirestore,
   saveAiChatHistoryToFirestore,
   loadProgressionStateFromFirestore,
-  saveProgressionStateToFirestore
+  saveProgressionStateToFirestore,
+  subscribeCommunityMessages,
+  sendCommunityMessage,
+  deleteCommunityMessage
 } from "./auth.js";
 
 /* ============================================================================
@@ -179,6 +182,38 @@ const aiTutorState = {
   activeContextId: "",
   historiesByLesson: {},
   loadedRemoteLessons: {}
+};
+
+/* Trạng thái Tab Cộng đồng (Chat học tập realtime gộp chung cửa sổ Cú Phi) */
+const COMMUNITY_MAX_CHARS = 400;
+const COMMUNITY_SEND_COOLDOWN_MS = 3000;
+const COMMUNITY_AVATAR_PALETTE = [
+  "#2563EB",
+  "#0D9488",
+  "#7C3AED",
+  "#DB2777",
+  "#D97706",
+  "#059669",
+  "#4F46E5",
+  "#DC2626",
+  "#0284C7",
+  "#9333EA"
+];
+
+const communityChatState = {
+  activeTab: "cuphi", // "cuphi" | "community"
+  unsubscribe: null,
+  isListening: false,
+  hasInitialSnapshot: false,
+  forceScrollOnNextSnapshot: false,
+  messages: [],
+  errorText: "",
+  replyTo: null, // { id, authorName, text } | null
+  draftText: "",
+  isSending: false,
+  deletingMessageIds: {},
+  cooldownUntilMs: 0,
+  cooldownIntervalId: null
 };
 let aiPinPayloads = [];
 let aiMistakeExplanationsCache = {};
@@ -1243,6 +1278,7 @@ function switchDashboardView(targetViewId, options) {
   } else {
     syncCuPhiSpeechBubbleVisibility();
   }
+  syncCommunitySubscriptionLifecycle();
   if (targetViewId === "view-settings") {
     syncAllUserSettingsUI();
   }
@@ -6815,8 +6851,23 @@ function syncCompanionWorkspaceUI() {
 function updateAiTutorContextBadge() {
   const ctx = getActiveLessonContextForAI();
   const badgeEl = document.getElementById("ai-tutor-context-badge");
+  const titleEl = document.getElementById("ai-tutor-header-title");
+  const clearBtnEl = document.getElementById("ai-tutor-clear-btn");
+  const isCommunityMode = communityChatState.activeTab === "community";
+
+  if (titleEl) {
+    titleEl.textContent = isCommunityMode
+      ? "Cộng đồng • Sinh viên PHI1001"
+      : "Cú Phi • Trợ giảng Triết học";
+  }
+  if (clearBtnEl) {
+    clearBtnEl.hidden = isCommunityMode;
+  }
+
   if (badgeEl) {
-    if (ctx.isFreeChat) {
+    if (isCommunityMode) {
+      badgeEl.textContent = "Thảo luận học tập realtime • 40 tin gần nhất";
+    } else if (ctx.isFreeChat) {
       badgeEl.textContent = "Chế độ: Trò chuyện tự do & Cổ vũ tinh thần";
     } else {
       const shortBadge = ctx.badge || "PHI1001";
@@ -6985,7 +7036,8 @@ function setAiTutorPanelOpen(isOpen) {
   aiTutorState.isOpen = Boolean(isOpen);
   const panelEl = document.getElementById("ai-tutor-panel");
   const fabEl = document.getElementById("ai-tutor-fab-btn");
-  const inputEl = document.getElementById("ai-tutor-input");
+  const aiInputEl = document.getElementById("ai-tutor-input");
+  const communityInputEl = document.getElementById("popup-community-input");
 
   if (panelEl) {
     panelEl.classList.toggle("is-open", aiTutorState.isOpen);
@@ -6995,12 +7047,20 @@ function setAiTutorPanelOpen(isOpen) {
     fabEl.setAttribute("aria-expanded", aiTutorState.isOpen ? "true" : "false");
   }
   syncCuPhiSpeechBubbleVisibility();
+  syncCommunitySubscriptionLifecycle();
 
   if (aiTutorState.isOpen) {
     updateAiTutorContextBadge();
-    loadAiChatForLesson(getActiveTutorLessonId());
-    if (inputEl) {
-      setTimeout(function () { inputEl.focus(); }, 60);
+    if (communityChatState.activeTab === "community") {
+      scrollVisibleCommunityListsToBottom();
+      if (communityInputEl) {
+        setTimeout(function () { communityInputEl.focus(); }, 60);
+      }
+    } else {
+      loadAiChatForLesson(getActiveTutorLessonId());
+      if (aiInputEl) {
+        setTimeout(function () { aiInputEl.focus(); }, 60);
+      }
     }
   } else {
     setAiTutorFullscreen(false);
@@ -7198,6 +7258,10 @@ async function sendAiTutorMessage(rawMessage, options) {
   const trimmed = String(rawMessage || "").trim();
   if (!trimmed || aiTutorState.isSending) return;
 
+  if (communityChatState.activeTab !== "cuphi") {
+    setChatWindowTab("cuphi", { skipFocus: true });
+  }
+
   if (!opts.fromCompanion && currentActiveViewId !== "view-companion" && !aiTutorState.isOpen) {
     setAiTutorPanelOpen(true);
   }
@@ -7266,6 +7330,604 @@ async function sendAiTutorMessage(rawMessage, options) {
     if (popupSendBtn) popupSendBtn.disabled = false;
     if (compSendBtn) compSendBtn.disabled = false;
     quickActionBtns.forEach(function (b) { b.disabled = false; });
+  }
+}
+
+/* ============================================================================
+   TÍNH NĂNG 7B: TAB CỘNG ĐỒNG — CHAT HỌC TẬP REALTIME GIỮA SINH VIÊN
+   - Gộp chung cửa sổ với Trợ giảng Cú Phi (Popup nổi & Mục 6. Bạn Đồng Hành).
+   - Tối ưu quota Firebase Spark: chỉ mở tối đa 1 onSnapshot khi tab Cộng đồng
+     đang hiển thị thực tế; tự động unsubscribe() khi chuyển về Cú Phi hoặc đóng.
+   - Chống XSS tuyệt đối: mọi chuỗi do người dùng tạo đều đi qua escapeHtml().
+   ============================================================================ */
+
+function getCommunityAvatarColorByUid(uid) {
+  const str = String(uid || "student");
+  let hash = 0;
+  for (let i = 0; i < str.length; i++) {
+    hash = ((hash << 5) - hash + str.charCodeAt(i)) | 0;
+  }
+  const idx = Math.abs(hash) % COMMUNITY_AVATAR_PALETTE.length;
+  return COMMUNITY_AVATAR_PALETTE[idx];
+}
+
+function getCommunityInitialLetter(authorName) {
+  const clean = String(authorName || "").trim();
+  if (!clean) return "S";
+  const ch = Array.from(clean)[0] || "S";
+  return ch.toLocaleUpperCase("vi-VN");
+}
+
+function formatCommunityClockHHMM(ms) {
+  const d = ms ? new Date(ms) : new Date();
+  if (Number.isNaN(d.getTime())) return "--:--";
+  return (
+    String(d.getHours()).padStart(2, "0") +
+    ":" +
+    String(d.getMinutes()).padStart(2, "0")
+  );
+}
+
+function formatCommunityFullTooltipTime(ms) {
+  const d = ms ? new Date(ms) : new Date();
+  if (Number.isNaN(d.getTime())) return "";
+  return (
+    String(d.getDate()).padStart(2, "0") + "/" +
+    String(d.getMonth() + 1).padStart(2, "0") + "/" +
+    d.getFullYear() + " " +
+    String(d.getHours()).padStart(2, "0") + ":" +
+    String(d.getMinutes()).padStart(2, "0")
+  );
+}
+
+function getCommunityMessageListElements() {
+  const list = [];
+  const popupList = document.getElementById("popup-community-messages");
+  const compList = document.getElementById("companion-community-messages");
+  if (popupList) list.push(popupList);
+  if (compList) list.push(compList);
+  return list;
+}
+
+function isElementNearScrollBottom(el) {
+  if (!el) return true;
+  if (el.clientHeight <= 0 || el.scrollHeight <= 0) return true;
+  return (el.scrollHeight - el.scrollTop - el.clientHeight) <= 72;
+}
+
+function scrollVisibleCommunityListsToBottom() {
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(function () {
+      getCommunityMessageListElements().forEach(function (el) {
+        if (el.clientHeight > 0) {
+          el.scrollTop = el.scrollHeight;
+        }
+      });
+    });
+  } else {
+    getCommunityMessageListElements().forEach(function (el) {
+      el.scrollTop = el.scrollHeight;
+    });
+  }
+}
+
+function isCommunityTabActivelyOpen() {
+  if (communityChatState.activeTab !== "community") {
+    return false;
+  }
+  return Boolean(aiTutorState.isOpen || currentActiveViewId === "view-companion");
+}
+
+function stopCommunityRealtimeSubscription() {
+  if (typeof communityChatState.unsubscribe === "function") {
+    const unsub = communityChatState.unsubscribe;
+    communityChatState.unsubscribe = null;
+    try {
+      unsub();
+    } catch (err) {
+      console.warn("[Community Chat] Lỗi khi ngắt onSnapshot:", err);
+    }
+  }
+  communityChatState.isListening = false;
+  communityChatState.hasInitialSnapshot = false;
+}
+
+function syncCommunitySubscriptionLifecycle() {
+  const shouldListen = Boolean(
+    activeStudentUser &&
+    activeStudentUser.uid &&
+    isCommunityTabActivelyOpen()
+  );
+
+  if (!shouldListen) {
+    stopCommunityRealtimeSubscription();
+    if (isCommunityTabActivelyOpen() && (!activeStudentUser || !activeStudentUser.uid)) {
+      renderCommunityMessagesUI({ forceScrollBottom: false });
+    }
+    return;
+  }
+
+  // Đã có 1 onSnapshot đang mở -> giữ nguyên, không tạo listener thứ 2
+  if (communityChatState.isListening && typeof communityChatState.unsubscribe === "function") {
+    renderCommunityMessagesUI({ forceScrollBottom: false });
+    return;
+  }
+
+  communityChatState.isListening = true;
+  communityChatState.hasInitialSnapshot = false;
+  communityChatState.errorText = "";
+  renderCommunityMessagesUI({ forceScrollBottom: false });
+
+  communityChatState.unsubscribe = subscribeCommunityMessages(
+    function (messages) {
+      const isInitialLoad = !communityChatState.hasInitialSnapshot;
+      const shouldForceScroll = Boolean(isInitialLoad || communityChatState.forceScrollOnNextSnapshot);
+      communityChatState.hasInitialSnapshot = true;
+      communityChatState.forceScrollOnNextSnapshot = false;
+      communityChatState.errorText = "";
+      communityChatState.messages = Array.isArray(messages) ? messages : [];
+
+      if (communityChatState.replyTo) {
+        const stillExists = communityChatState.messages.some(function (m) {
+          return m && m.id === communityChatState.replyTo.id;
+        });
+        if (!stillExists && communityChatState.messages.length > 0 && !isInitialLoad) {
+          // Giữ nguyên preview nếu tin cũ trôi qua 40 tin, chỉ xóa khi chính user vừa xóa tin đó
+        }
+      }
+
+      renderCommunityMessagesUI({ forceScrollBottom: shouldForceScroll });
+    },
+    function (err) {
+      communityChatState.hasInitialSnapshot = true;
+      const code = err && err.code ? String(err.code) : "";
+      communityChatState.errorText = (code === "permission-denied" || code === "firestore/permission-denied")
+        ? "Chưa thể tải tin nhắn Cộng đồng (kiểm tra quyền truy cập Firestore)."
+        : "Không thể kết nối phòng Cộng đồng lúc này. Vui lòng thử lại sau.";
+      renderCommunityMessagesUI({ forceScrollBottom: false });
+    }
+  );
+}
+
+function setChatWindowTab(nextTab, options) {
+  const opts = options || {};
+  const normalizedTab = nextTab === "community" ? "community" : "cuphi";
+  const isCommunity = normalizedTab === "community";
+  communityChatState.activeTab = normalizedTab;
+
+  const tabConfigs = [
+    {
+      cuphiBtn: document.getElementById("popup-tab-btn-cuphi"),
+      commBtn: document.getElementById("popup-tab-btn-community"),
+      cuphiPane: document.getElementById("popup-pane-cuphi"),
+      commPane: document.getElementById("popup-pane-community")
+    },
+    {
+      cuphiBtn: document.getElementById("companion-tab-btn-cuphi"),
+      commBtn: document.getElementById("companion-tab-btn-community"),
+      cuphiPane: document.getElementById("companion-pane-cuphi"),
+      commPane: document.getElementById("companion-pane-community")
+    }
+  ];
+
+  tabConfigs.forEach(function (cfg) {
+    if (cfg.cuphiBtn) {
+      cfg.cuphiBtn.classList.toggle("is-active", !isCommunity);
+      cfg.cuphiBtn.setAttribute("aria-selected", !isCommunity ? "true" : "false");
+    }
+    if (cfg.commBtn) {
+      cfg.commBtn.classList.toggle("is-active", isCommunity);
+      cfg.commBtn.setAttribute("aria-selected", isCommunity ? "true" : "false");
+    }
+    if (cfg.cuphiPane) {
+      cfg.cuphiPane.classList.toggle("is-active", !isCommunity);
+      cfg.cuphiPane.hidden = isCommunity;
+    }
+    if (cfg.commPane) {
+      cfg.commPane.classList.toggle("is-active", isCommunity);
+      cfg.commPane.hidden = !isCommunity;
+    }
+  });
+
+  updateAiTutorContextBadge();
+  syncCommunityReplyPreviewUI();
+  syncCommunityDraftAndControlsUI();
+  syncCommunitySubscriptionLifecycle();
+
+  if (isCommunity) {
+    scrollVisibleCommunityListsToBottom();
+    if (!opts.skipFocus) {
+      const targetInput = currentActiveViewId === "view-companion"
+        ? document.getElementById("companion-community-input")
+        : document.getElementById("popup-community-input");
+      if (targetInput) {
+        setTimeout(function () { targetInput.focus(); }, 40);
+      }
+    }
+  } else {
+    getAiChatMessageContainers().forEach(function (el) {
+      if (el.clientHeight > 0) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    if (!opts.skipFocus) {
+      const targetAiInput = currentActiveViewId === "view-companion"
+        ? document.getElementById("companion-input")
+        : document.getElementById("ai-tutor-input");
+      if (targetAiInput && (currentActiveViewId === "view-companion" || aiTutorState.isOpen)) {
+        setTimeout(function () { targetAiInput.focus(); }, 40);
+      }
+    }
+  }
+}
+
+function buildSingleCommunityMessageHtml(msg, currentUid) {
+  const safeId = escapeHtml(msg.id);
+  const safeAuthor = escapeHtml(msg.authorName || "Sinh viên");
+  const safeInitial = escapeHtml(getCommunityInitialLetter(msg.authorName));
+  const avatarBg = getCommunityAvatarColorByUid(msg.uid);
+  const isOwn = Boolean(currentUid && msg.uid && msg.uid === currentUid);
+  const hasMajor = Boolean(msg.major && msg.major !== "Chung (Tất cả ngành)");
+  const safeMajorHtml = hasMajor
+    ? ('<span class="community-major-badge" title="Chuyên ngành: ' + escapeHtml(msg.major) + '">🎓 ' + escapeHtml(msg.major) + '</span>')
+    : "";
+  const selfTagHtml = isOwn
+    ? '<span class="community-self-tag">Bạn</span>'
+    : "";
+  const safeClock = escapeHtml(formatCommunityClockHHMM(msg.createdAtMs));
+  const safeFullTime = escapeHtml(formatCommunityFullTooltipTime(msg.createdAtMs));
+
+  let quoteHtml = "";
+  if (msg.replyTo && msg.replyTo.authorName) {
+    const qTargetId = escapeHtml(msg.replyTo.id || "");
+    const qAuthor = escapeHtml(msg.replyTo.authorName);
+    const qSnippet = escapeHtml(msg.replyTo.text || "");
+    quoteHtml =
+      '<div class="community-quote-box" data-community-quote-jump="' + qTargetId + '" title="Bấm để xem tin nhắn gốc">' +
+        '<span class="community-quote-author">↩ ' + qAuthor + '</span>' +
+        '<span class="community-quote-text">' + qSnippet + '</span>' +
+      '</div>';
+  }
+
+  const isDeleting = Boolean(communityChatState.deletingMessageIds[msg.id]);
+  const deleteBtnHtml = isOwn
+    ? (
+      '<button type="button" class="community-action-btn is-delete" data-community-action="delete" data-msg-id="' + safeId + '"' + (isDeleting ? " disabled" : "") + '>' +
+        (isDeleting ? "Đang xóa..." : "Xóa") +
+      '</button>'
+    )
+    : "";
+
+  return (
+    '<article class="community-msg-item' + (isOwn ? " is-own" : "") + '" data-community-msg-id="' + safeId + '">' +
+      '<div class="community-avatar" style="background-color:' + avatarBg + ';" aria-hidden="true">' + safeInitial + '</div>' +
+      '<div class="community-msg-body">' +
+        '<div class="community-msg-meta">' +
+          '<span class="community-author-name">' + safeAuthor + '</span>' +
+          selfTagHtml +
+          safeMajorHtml +
+          '<time class="community-msg-time" title="' + safeFullTime + '">' + safeClock + '</time>' +
+        '</div>' +
+        quoteHtml +
+        '<div class="community-msg-text">' + escapeHtml(msg.text) + '</div>' +
+        '<div class="community-msg-actions">' +
+          '<button type="button" class="community-action-btn" data-community-action="reply" data-msg-id="' + safeId + '">Trả lời</button>' +
+          deleteBtnHtml +
+        '</div>' +
+      '</div>' +
+    '</article>'
+  );
+}
+
+function renderCommunityMessagesUI(options) {
+  const opts = options || {};
+  const containers = getCommunityMessageListElements();
+  if (containers.length === 0) return;
+
+  const currentUid = activeStudentUser && activeStudentUser.uid ? activeStudentUser.uid : "";
+  let innerHtml = "";
+
+  if (!currentUid) {
+    innerHtml =
+      '<div class="community-state-box">' +
+        '<span class="community-state-icon" aria-hidden="true">🔐</span>' +
+        '<span class="community-state-title">Đang đồng bộ tài khoản...</span>' +
+        '<span>Phòng thảo luận sẽ tự động kết nối ngay khi xác thực xong.</span>' +
+      '</div>';
+  } else if (communityChatState.errorText) {
+    innerHtml =
+      '<div class="community-state-box">' +
+        '<span class="community-state-icon" aria-hidden="true">⚠️</span>' +
+        '<span class="community-state-title">Tạm gián đoạn kết nối</span>' +
+        '<span>' + escapeHtml(communityChatState.errorText) + '</span>' +
+      '</div>';
+  } else if (!communityChatState.hasInitialSnapshot) {
+    innerHtml =
+      '<div class="community-state-box">' +
+        '<span class="community-state-icon" aria-hidden="true">⏳</span>' +
+        '<span class="community-state-title">Đang tải phòng Cộng đồng...</span>' +
+        '<span>Đang đồng bộ 40 tin nhắn học tập mới nhất.</span>' +
+      '</div>';
+  } else if (communityChatState.messages.length === 0) {
+    innerHtml =
+      '<div class="community-state-box">' +
+        '<span class="community-state-icon" aria-hidden="true">👥</span>' +
+        '<span class="community-state-title">Chưa có tin nhắn nào</span>' +
+        '<span>Hãy là người đầu tiên mở đầu câu hỏi hoặc chia sẻ mẹo ôn thi PHI1001 nhé!</span>' +
+      '</div>';
+  } else {
+    innerHtml = communityChatState.messages
+      .map(function (msg) {
+        return buildSingleCommunityMessageHtml(msg, currentUid);
+      })
+      .join("");
+  }
+
+  containers.forEach(function (el) {
+    const wasNearBottom = isElementNearScrollBottom(el);
+    const previousScrollTop = el.scrollTop;
+    el.innerHTML = innerHtml;
+    if (opts.forceScrollBottom || wasNearBottom) {
+      el.scrollTop = el.scrollHeight;
+    } else {
+      el.scrollTop = previousScrollTop;
+    }
+  });
+}
+
+function setCommunityReplyTarget(msgObj) {
+  if (!msgObj || !msgObj.id) {
+    communityChatState.replyTo = null;
+  } else {
+    const snippet = String(msgObj.text || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 120);
+    communityChatState.replyTo = {
+      id: String(msgObj.id),
+      authorName: String(msgObj.authorName || "Sinh viên"),
+      text: snippet
+    };
+  }
+  syncCommunityReplyPreviewUI();
+}
+
+function syncCommunityReplyPreviewUI() {
+  const pairs = [
+    {
+      box: document.getElementById("popup-community-reply-preview"),
+      author: document.getElementById("popup-community-reply-author"),
+      text: document.getElementById("popup-community-reply-text")
+    },
+    {
+      box: document.getElementById("companion-community-reply-preview"),
+      author: document.getElementById("companion-community-reply-author"),
+      text: document.getElementById("companion-community-reply-text")
+    }
+  ];
+
+  const reply = communityChatState.replyTo;
+  pairs.forEach(function (p) {
+    if (!p.box) return;
+    if (!reply) {
+      p.box.hidden = true;
+      if (p.author) p.author.textContent = "";
+      if (p.text) p.text.textContent = "";
+    } else {
+      p.box.hidden = false;
+      if (p.author) p.author.textContent = reply.authorName;
+      if (p.text) p.text.textContent = reply.text;
+    }
+  });
+}
+
+function getRemainingCommunityCooldownSec() {
+  const diff = communityChatState.cooldownUntilMs - Date.now();
+  return diff > 0 ? Math.ceil(diff / 1000) : 0;
+}
+
+function autoResizeCommunityTextarea(textareaEl, maxPx) {
+  if (!textareaEl) return;
+  textareaEl.style.height = "auto";
+  const cap = maxPx || 112;
+  const nextHeight = Math.min(textareaEl.scrollHeight, cap);
+  textareaEl.style.height = nextHeight + "px";
+  textareaEl.style.overflowY = textareaEl.scrollHeight > cap ? "auto" : "hidden";
+}
+
+function syncCommunityDraftAndControlsUI(sourceInputEl) {
+  const popupInput = document.getElementById("popup-community-input");
+  const compInput = document.getElementById("companion-community-input");
+  const popupCounter = document.getElementById("popup-community-char-count");
+  const compCounter = document.getElementById("companion-community-char-count");
+  const popupSendBtn = document.getElementById("popup-community-send-btn");
+  const compSendBtn = document.getElementById("companion-community-send-btn");
+
+  const draft = String(communityChatState.draftText || "");
+  if (popupInput && popupInput !== sourceInputEl && popupInput.value !== draft) {
+    popupInput.value = draft;
+    autoResizeCommunityTextarea(popupInput, 112);
+  }
+  if (compInput && compInput !== sourceInputEl && compInput.value !== draft) {
+    compInput.value = draft;
+    autoResizeCommunityTextarea(compInput, 132);
+  }
+
+  const charLen = draft.length;
+  const trimmedLen = draft.trim().length;
+  const counterLabel = charLen + "/" + COMMUNITY_MAX_CHARS;
+
+  [popupCounter, compCounter].forEach(function (cntEl) {
+    if (!cntEl) return;
+    cntEl.textContent = counterLabel;
+    cntEl.classList.toggle("is-near-limit", charLen >= 360 && charLen < COMMUNITY_MAX_CHARS);
+    cntEl.classList.toggle("is-at-limit", charLen >= COMMUNITY_MAX_CHARS);
+  });
+
+  const cooldownSec = getRemainingCommunityCooldownSec();
+  const isDisabled = Boolean(
+    communityChatState.isSending ||
+    cooldownSec > 0 ||
+    trimmedLen === 0 ||
+    charLen > COMMUNITY_MAX_CHARS
+  );
+  const btnText = communityChatState.isSending
+    ? "Đang gửi"
+    : (cooldownSec > 0 ? ("Chờ " + cooldownSec + "s") : "Gửi ↑");
+
+  [popupSendBtn, compSendBtn].forEach(function (btnEl) {
+    if (!btnEl) return;
+    btnEl.disabled = isDisabled;
+    btnEl.textContent = btnText;
+  });
+}
+
+function startCommunitySendCooldown() {
+  communityChatState.cooldownUntilMs = Date.now() + COMMUNITY_SEND_COOLDOWN_MS;
+  if (communityChatState.cooldownIntervalId !== null) {
+    clearInterval(communityChatState.cooldownIntervalId);
+  }
+  syncCommunityDraftAndControlsUI();
+  communityChatState.cooldownIntervalId = setInterval(function () {
+    const rem = getRemainingCommunityCooldownSec();
+    syncCommunityDraftAndControlsUI();
+    if (rem <= 0 && communityChatState.cooldownIntervalId !== null) {
+      clearInterval(communityChatState.cooldownIntervalId);
+      communityChatState.cooldownIntervalId = null;
+    }
+  }, 250);
+}
+
+async function handleCommunityMessageSubmit() {
+  if (communityChatState.isSending || getRemainingCommunityCooldownSec() > 0) {
+    return;
+  }
+
+  const rawDraft = String(communityChatState.draftText || "");
+  const trimmed = rawDraft.replace(/\r\n/g, "\n").trim();
+  if (!trimmed) {
+    return;
+  }
+  if (rawDraft.length > COMMUNITY_MAX_CHARS || trimmed.length > COMMUNITY_MAX_CHARS) {
+    showFriendlyBanner("Tin nhắn không được vượt quá 400 ký tự.", "warning", 3200);
+    return;
+  }
+
+  const replySnapshot = communityChatState.replyTo
+    ? {
+        id: communityChatState.replyTo.id,
+        authorName: communityChatState.replyTo.authorName,
+        text: communityChatState.replyTo.text
+      }
+    : null;
+
+  communityChatState.isSending = true;
+  syncCommunityDraftAndControlsUI();
+
+  try {
+    communityChatState.forceScrollOnNextSnapshot = true;
+    await sendCommunityMessage({
+      text: trimmed,
+      major: activeStudentMajor,
+      replyTo: replySnapshot
+    });
+
+    communityChatState.draftText = "";
+    communityChatState.replyTo = null;
+    const popupInput = document.getElementById("popup-community-input");
+    const compInput = document.getElementById("companion-community-input");
+    if (popupInput) {
+      popupInput.value = "";
+      popupInput.style.height = "";
+      popupInput.style.overflowY = "hidden";
+    }
+    if (compInput) {
+      compInput.value = "";
+      compInput.style.height = "";
+      compInput.style.overflowY = "hidden";
+    }
+    syncCommunityReplyPreviewUI();
+    startCommunitySendCooldown();
+    scrollVisibleCommunityListsToBottom();
+  } catch (err) {
+    communityChatState.forceScrollOnNextSnapshot = false;
+    console.error("[Community Send Error]", err);
+    showFriendlyBanner(
+      "Không gửi được tin nhắn: " + (err && err.message ? err.message : "Lỗi kết nối mạng."),
+      "warning",
+      4000
+    );
+  } finally {
+    communityChatState.isSending = false;
+    syncCommunityDraftAndControlsUI();
+  }
+}
+
+async function handleCommunityListClick(e, containerEl, correspondingInputEl) {
+  const quoteBox = e.target.closest("[data-community-quote-jump]");
+  if (quoteBox && containerEl) {
+    const targetId = quoteBox.getAttribute("data-community-quote-jump") || "";
+    if (targetId) {
+      const targetRow = Array.from(containerEl.querySelectorAll("[data-community-msg-id]")).find(function (node) {
+        return node.getAttribute("data-community-msg-id") === targetId;
+      });
+      if (targetRow) {
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+        targetRow.classList.add("is-flash-highlight");
+        setTimeout(function () {
+          targetRow.classList.remove("is-flash-highlight");
+        }, 1400);
+      }
+    }
+    return;
+  }
+
+  const actionBtn = e.target.closest("[data-community-action]");
+  if (!actionBtn) return;
+
+  const action = actionBtn.getAttribute("data-community-action");
+  const msgId = actionBtn.getAttribute("data-msg-id") || "";
+  if (!msgId) return;
+
+  const msgObj = communityChatState.messages.find(function (m) {
+    return m && m.id === msgId;
+  });
+
+  if (action === "reply") {
+    if (!msgObj) return;
+    setCommunityReplyTarget(msgObj);
+    if (correspondingInputEl) {
+      correspondingInputEl.focus();
+    }
+    return;
+  }
+
+  if (action === "delete") {
+    const currentUid = activeStudentUser && activeStudentUser.uid ? activeStudentUser.uid : "";
+    if (!msgObj || !currentUid || msgObj.uid !== currentUid) return;
+    if (communityChatState.deletingMessageIds[msgId]) return;
+    if (!window.confirm("Bạn muốn xóa tin nhắn này khỏi phòng Cộng đồng?")) {
+      return;
+    }
+
+    communityChatState.deletingMessageIds[msgId] = true;
+    renderCommunityMessagesUI({ forceScrollBottom: false });
+    try {
+      await deleteCommunityMessage(msgId);
+      if (communityChatState.replyTo && communityChatState.replyTo.id === msgId) {
+        setCommunityReplyTarget(null);
+      }
+    } catch (err) {
+      console.error("[Community Delete Error]", err);
+      showFriendlyBanner(
+        "Không thể xóa tin nhắn: " + (err && err.message ? err.message : "Lỗi quyền truy cập."),
+        "warning",
+        3500
+      );
+    } finally {
+      delete communityChatState.deletingMessageIds[msgId];
+      renderCommunityMessagesUI({ forceScrollBottom: false });
+    }
   }
 }
 
@@ -11066,12 +11728,12 @@ function bindUIEventListeners() {
   }
   if (aiOpenCompanionBtn) {
     aiOpenCompanionBtn.addEventListener("click", function () {
-      setAiTutorPanelOpen(false);
       switchDashboardView("view-companion");
     });
   }
   if (speechOpenBtn) {
     speechOpenBtn.addEventListener("click", function () {
+      setChatWindowTab("cuphi", { skipFocus: true });
       setAiTutorPanelOpen(true);
     });
   }
@@ -11267,6 +11929,81 @@ function bindUIEventListeners() {
       }
     });
   }
+
+  // 11C. Sự kiện Chuyển tab Cú Phi | Cộng đồng & Khung chat Cộng đồng realtime (Popup + 6. Bạn Đồng Hành)
+  const popupChatTabs = document.getElementById("popup-chat-tabs");
+  const compChatTabs = document.getElementById("companion-chat-tabs");
+  const popupCommMessages = document.getElementById("popup-community-messages");
+  const compCommMessages = document.getElementById("companion-community-messages");
+  const popupCommReplyCancel = document.getElementById("popup-community-reply-cancel");
+  const compCommReplyCancel = document.getElementById("companion-community-reply-cancel");
+  const popupCommForm = document.getElementById("popup-community-form");
+  const compCommForm = document.getElementById("companion-community-form");
+  const popupCommInput = document.getElementById("popup-community-input");
+  const compCommInput = document.getElementById("companion-community-input");
+
+  [popupChatTabs, compChatTabs].forEach(function (tabsWrap) {
+    if (!tabsWrap) return;
+    tabsWrap.addEventListener("click", function (e) {
+      const tabBtn = e.target.closest("[data-chat-tab]");
+      if (!tabBtn) return;
+      const nextTab = tabBtn.getAttribute("data-chat-tab") || "cuphi";
+      setChatWindowTab(nextTab);
+    });
+  });
+
+  if (popupCommMessages) {
+    popupCommMessages.addEventListener("click", function (e) {
+      handleCommunityListClick(e, popupCommMessages, popupCommInput);
+    });
+  }
+  if (compCommMessages) {
+    compCommMessages.addEventListener("click", function (e) {
+      handleCommunityListClick(e, compCommMessages, compCommInput);
+    });
+  }
+
+  [popupCommReplyCancel, compCommReplyCancel].forEach(function (cancelBtn) {
+    if (!cancelBtn) return;
+    cancelBtn.addEventListener("click", function () {
+      setCommunityReplyTarget(null);
+    });
+  });
+
+  [
+    { input: popupCommInput, maxPx: 112 },
+    { input: compCommInput, maxPx: 132 }
+  ].forEach(function (item) {
+    if (!item.input) return;
+    item.input.addEventListener("input", function () {
+      if (item.input.value.length > COMMUNITY_MAX_CHARS) {
+        item.input.value = item.input.value.slice(0, COMMUNITY_MAX_CHARS);
+      }
+      communityChatState.draftText = item.input.value;
+      autoResizeCommunityTextarea(item.input, item.maxPx);
+      syncCommunityDraftAndControlsUI(item.input);
+    });
+    item.input.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        handleCommunityMessageSubmit();
+      }
+    });
+  });
+
+  [popupCommForm, compCommForm].forEach(function (formEl) {
+    if (!formEl) return;
+    formEl.addEventListener("submit", function (e) {
+      e.preventDefault();
+      handleCommunityMessageSubmit();
+    });
+  });
+
+  window.addEventListener("beforeunload", function () {
+    stopCommunityRealtimeSubscription();
+  });
+
+  syncCommunityDraftAndControlsUI();
 
   // 12. Sự kiện Phòng Vấn Đáp Socratic cùng Giám khảo AI
   const openVivaBtn = document.getElementById("open-socratic-viva-btn");
@@ -11633,6 +12370,7 @@ function bindUIEventListeners() {
   }
   if (cuPhiMaterialsChatBtn) {
     cuPhiMaterialsChatBtn.addEventListener("click", function () {
+      setChatWindowTab("cuphi", { skipFocus: true });
       if (userSettings.showFloatingMascot) {
         setAiTutorPanelOpen(true);
       } else {
@@ -11871,6 +12609,7 @@ document.addEventListener("DOMContentLoaded", function () {
     activeStudentUser = user;
     isInitialLessonBootstrap = true;
     syncStudentIdentityUI(user);
+    syncCommunitySubscriptionLifecycle();
     loadQuizSessionForUser(user.uid);
     loadEssayDraftsForUser(user.uid);
     loadMissingKeywordsForUser(user.uid);
