@@ -12,13 +12,17 @@
  *      - users/{user.uid}/progress/{chapter_id}
  *   4. Cấp Firebase ID Token tươi (getFreshFirebaseIdToken) để gọi /api/ai an toàn.
  *   5. Hiển thị thông báo trạng thái thân thiện (#firebase-toast-banner).
+ *   6. Xóa vĩnh viễn tài khoản (deleteStudentAccount): dọn dữ liệu users/{uid}/** trên Firestore,
+ *      xóa tài khoản Firebase Auth (tự xác thực lại bằng Google khi cần) và dọn localStorage/sessionStorage.
  * ============================================================================
  */
 
 import {
   signInWithPopup,
   signOut,
-  onAuthStateChanged
+  onAuthStateChanged,
+  deleteUser,
+  reauthenticateWithPopup
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 
 import {
@@ -27,6 +31,7 @@ import {
   getDoc,
   getDocs,
   collection,
+  writeBatch,
   serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -173,6 +178,161 @@ export async function logoutStudent() {
   } finally {
     window.location.href = "./index.html";
   }
+}
+
+/* ============================================================================
+   XÓA TÀI KHOẢN VĨNH VIỄN (Mục 7. Cài đặt → "Xóa tài khoản")
+   ============================================================================ */
+
+// Các subcollection con đã biết của users/{uid} (khớp firestore.rules)
+const ACCOUNT_DATA_SUBCOLLECTIONS = ["learning_data", "notes", "ai_chats", "progress", "mock_exams"];
+// Tiền tố khóa localStorage/sessionStorage do trang này tạo ra
+const ACCOUNT_LOCAL_KEY_PREFIXES = ["triethoc_", "triet_hoc_"];
+// Firebase yêu cầu đăng nhập "gần đây" cho thao tác nhạy cảm; xác thực lại sớm nếu phiên đã cũ hơn mốc này
+const RECENT_SIGN_IN_WINDOW_MS = 4 * 60 * 1000;
+const FIRESTORE_BATCH_DELETE_LIMIT = 400;
+
+async function deleteDocRefsInBatches(refs) {
+  for (let i = 0; i < refs.length; i += FIRESTORE_BATCH_DELETE_LIMIT) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + FIRESTORE_BATCH_DELETE_LIMIT).forEach(function (ref) {
+      batch.delete(ref);
+    });
+    await batch.commit();
+  }
+}
+
+/**
+ * Xóa toàn bộ document con đã biết trong users/{uid}/{learning_data|notes|ai_chats|progress|mock_exams}
+ * rồi xóa document hồ sơ users/{uid}. Phải chạy TRƯỚC khi xóa tài khoản Auth (sau đó không còn quyền).
+ */
+export async function deleteStudentFirestoreData(uid) {
+  if (!db || !uid) {
+    throw new Error("Thiếu kết nối Firestore hoặc uid người dùng.");
+  }
+
+  for (const subName of ACCOUNT_DATA_SUBCOLLECTIONS) {
+    const snap = await getDocs(collection(db, "users", uid, subName));
+    const refs = [];
+    snap.forEach(function (docSnap) {
+      refs.push(docSnap.ref);
+    });
+    await deleteDocRefsInBatches(refs);
+  }
+
+  await deleteDocRefsInBatches([doc(db, "users", uid)]);
+}
+
+/**
+ * Xóa sạch localStorage/sessionStorage liên quan của trang (tiền tố triethoc_ và triet_hoc_).
+ */
+export function clearLocalAccountData() {
+  [window.localStorage, window.sessionStorage].forEach(function (storage) {
+    try {
+      const keysToRemove = [];
+      for (let i = 0; i < storage.length; i++) {
+        const key = storage.key(i);
+        if (key && ACCOUNT_LOCAL_KEY_PREFIXES.some(function (prefix) { return key.indexOf(prefix) === 0; })) {
+          keysToRemove.push(key);
+        }
+      }
+      keysToRemove.forEach(function (key) {
+        storage.removeItem(key);
+      });
+    } catch (err) {
+      console.warn("[Account Delete] Không thể dọn Web Storage:", err);
+    }
+  });
+}
+
+async function isSignInStaleForSensitiveAction(user) {
+  try {
+    const tokenResult = await user.getIdTokenResult();
+    const authTimeMs = Date.parse(tokenResult.authTime);
+    if (Number.isFinite(authTimeMs)) {
+      return Date.now() - authTimeMs > RECENT_SIGN_IN_WINDOW_MS;
+    }
+  } catch (err) {
+    console.warn("[Account Delete] Không đọc được thời điểm đăng nhập:", err);
+  }
+  return false;
+}
+
+function describeAccountDeleteError(error, dataAlreadyWiped) {
+  const code = error && error.code ? String(error.code) : "";
+  const tail = dataAlreadyWiped
+    ? " Dữ liệu học tập trên đám mây đã được xóa nhưng tài khoản chưa; hãy bấm Xóa tài khoản lần nữa để hoàn tất."
+    : " Tài khoản và dữ liệu của bạn chưa bị xóa.";
+
+  if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") {
+    return "Bạn đã đóng cửa sổ xác thực Google." + tail;
+  }
+  if (code === "auth/popup-blocked") {
+    return "Trình duyệt đang chặn cửa sổ xác thực Google. Hãy cho phép pop-up cho trang này." + tail;
+  }
+  if (code === "auth/user-mismatch") {
+    return "Bạn đã chọn tài khoản Google khác với tài khoản đang đăng nhập." + tail;
+  }
+  if (code === "auth/network-request-failed") {
+    return "Mất kết nối mạng khi xóa tài khoản." + tail;
+  }
+  if (code === "permission-denied" || code === "firestore/permission-denied") {
+    return "Firestore từ chối quyền xóa dữ liệu (kiểm tra firestore.rules đã được triển khai)." + tail;
+  }
+  return "Không thể xóa tài khoản" + (error && error.message ? " (" + error.message + ")." : ".") + tail;
+}
+
+/**
+ * 2B. Xóa vĩnh viễn tài khoản đang đăng nhập:
+ *   1. Xóa dữ liệu Firestore users/{uid}/** và users/{uid}.
+ *   2. deleteUser(auth.currentUser); nếu gặp auth/requires-recent-login thì
+ *      reauthenticateWithPopup(auth.currentUser, googleProvider) rồi xóa lại.
+ *   3. Dọn localStorage/sessionStorage và chuyển về ./index.html.
+ * Nếu phiên đăng nhập đã cũ, xác thực lại bằng Google NGAY ĐẦU (còn nằm trong thao tác bấm chuột
+ * nên không bị chặn pop-up) để tránh trường hợp đã xóa dữ liệu mà không xóa được tài khoản.
+ * @returns {Promise<{ok: boolean, code?: string, message?: string}>}
+ */
+export async function deleteStudentAccount() {
+  const user = auth ? auth.currentUser : null;
+  if (!auth || !user) {
+    return { ok: false, code: "auth/no-current-user", message: "Không tìm thấy phiên đăng nhập hiện tại. Hãy đăng nhập lại." };
+  }
+
+  const uid = user.uid;
+  let dataAlreadyWiped = false;
+
+  try {
+    if (await isSignInStaleForSensitiveAction(user)) {
+      await reauthenticateWithPopup(auth.currentUser, googleProvider);
+    }
+
+    await deleteStudentFirestoreData(uid);
+    dataAlreadyWiped = true;
+
+    try {
+      await deleteUser(auth.currentUser);
+    } catch (deleteErr) {
+      if (deleteErr && deleteErr.code === "auth/requires-recent-login") {
+        await reauthenticateWithPopup(auth.currentUser, googleProvider);
+        await deleteStudentFirestoreData(uid);
+        await deleteUser(auth.currentUser);
+      } else {
+        throw deleteErr;
+      }
+    }
+  } catch (error) {
+    console.error("[Account Delete Error] Lỗi khi xóa tài khoản:", error);
+    return {
+      ok: false,
+      code: error && error.code ? String(error.code) : "unknown",
+      message: describeAccountDeleteError(error, dataAlreadyWiped)
+    };
+  }
+
+  currentAuthenticatedUser = null;
+  clearLocalAccountData();
+  window.location.replace("./index.html");
+  return { ok: true };
 }
 
 /**

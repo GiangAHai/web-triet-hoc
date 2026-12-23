@@ -21,6 +21,7 @@ service cloud.firestore {
     // 1. Bảo vệ hồ sơ cá nhân của sinh viên: users/{uid}
     match /users/{uid} {
       allow read: if isOwner(uid);
+      allow delete: if isOwner(uid);
       allow create, update: if isOwner(uid)
         && isValidUidField(uid)
         && (!('displayName' in request.resource.data) || request.resource.data.displayName is string)
@@ -31,6 +32,7 @@ service cloud.firestore {
       // 2. Bảo vệ tiến độ tự học từng chương: users/{uid}/progress/{chapter_id}
       match /progress/{chapter_id} {
         allow read: if isOwner(uid);
+        allow delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
           && isValidUidField(uid)
           && (!('lastScore' in request.resource.data) || isScore0To10(request.resource.data.lastScore))
@@ -44,6 +46,7 @@ service cloud.firestore {
       // 3. Bảo vệ lịch sử bài thi thử tổng hợp: users/{uid}/mock_exams/{exam_id}
       match /mock_exams/{exam_id} {
         allow read: if isOwner(uid);
+        allow delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
           && isValidUidField(uid)
           && isScore0To10(request.resource.data.score10)
@@ -57,6 +60,7 @@ service cloud.firestore {
       // 4. Bảo vệ dữ liệu học tập bổ trợ (mistakes, last_reading, streak, flashcards_state, progression): users/{uid}/learning_data/{doc_id}
       match /learning_data/{doc_id} {
         allow read: if isOwner(uid);
+        allow delete: if isOwner(uid);
         allow create, update: if isOwner(uid)
           && isValidUidField(uid)
           && (
@@ -114,7 +118,26 @@ service cloud.firestore {
       }
     }
 
-    // 6. Khóa toàn bộ các đường dẫn khác không nằm trong thiết kế
+    // 7. Hộp thư Báo lỗi / Góp ý: người dùng đăng nhập chỉ được GỬI (create) góp ý của chính mình.
+    //    Client thường không được đọc / sửa / xóa; quản trị viên xem qua Firebase Console (Admin SDK bỏ qua rules).
+    match /feedback/{feedbackId} {
+      allow create: if request.auth != null
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'email', 'type', 'content', 'page', 'createdAt'])
+        && request.resource.data.content is string
+        && request.resource.data.content.size() >= 5
+        && request.resource.data.content.size() <= 1000
+        && (!('type' in request.resource.data)
+          || (request.resource.data.type is string && request.resource.data.type.size() <= 40))
+        && (!('email' in request.resource.data)
+          || (request.resource.data.email is string && request.resource.data.email.size() <= 320))
+        && (!('page' in request.resource.data)
+          || (request.resource.data.page is string && request.resource.data.page.size() <= 300))
+        && (!('createdAt' in request.resource.data) || request.resource.data.createdAt == request.time);
+      allow read, update, delete: if false;
+    }
+
+    // 8. Khóa toàn bộ các đường dẫn khác không nằm trong thiết kế
     match /{document=**} {
       allow read, write: if false;
     }

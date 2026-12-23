@@ -17,6 +17,7 @@ import {
   setDoc,
   getDoc,
   getDocs,
+  addDoc,
   collection,
   query,
   orderBy,
@@ -28,6 +29,7 @@ import {
   CURRICULUM_CHAPTERS,
   initAuthStateObserver,
   logoutStudent,
+  deleteStudentAccount,
   fetchStudentProgress,
   saveQuizProgressToFirestore,
   saveEssayProgressToFirestore,
@@ -41,6 +43,48 @@ import {
   loadProgressionStateFromFirestore,
   saveProgressionStateToFirestore
 } from "./auth.js";
+
+/* ============================================================================
+   CẤU HÌNH LIÊN HỆ & THÔNG BÁO CẬP NHẬT — SỬA TRỰC TIẾP TẠI ĐÂY
+   ============================================================================ */
+// Link mời nhóm Zalo học tập (thay bằng link nhóm thật của bạn)
+const SUPPORT_ZALO_URL = "https://zalo.me/g/thay-link-nhom-zalo-cua-ban";
+// Email nhận thư hỗ trợ & góp ý dự phòng
+const SUPPORT_EMAIL = "hotro.triethoc@gmail.com";
+// Tiêu đề thư mặc định khi bấm nút Email / Gửi thư hỗ trợ
+const SUPPORT_MAIL_SUBJECT = "[PHI1001] Ho tro hoc tap";
+// Danh sách thông báo cập nhật (mới nhất ở đầu). Thêm mục mới = thêm 1 object với id KHÔNG trùng.
+const APP_NOTIFICATIONS = [
+  {
+    id: "2026-12-22-dark-mode-bgm",
+    date: "2026-12-22",
+    title: "Giao diện Dark Mode & Nhạc nền học tập",
+    content: "Mục 7. Cài đặt: tự chuyển Sáng/Tối theo giờ (tối từ 18:00), nhạc nền Lo-fi / Mưa nhẹ và tiếng bấm Web Audio. Trang PDF Slide & Giáo trình giữ nguyên màu gốc.",
+    tag: "Giao diện"
+  },
+  {
+    id: "2026-12-18-cuphi-companion",
+    date: "2026-12-18",
+    title: "Cú Phi nâng cấp: mục 6. Bạn Đồng Hành",
+    content: "Hỏi Cú Phi toàn màn hình, trò chuyện theo từng chuyên đề, ôn câu hay sai và nhận xét bài thi thử ngay trong không gian riêng.",
+    tag: "Cú Phi"
+  },
+  {
+    id: "2026-12-11-diagnostic-45",
+    date: "2026-12-11",
+    title: "Test chẩn đoán đầu vào 45 câu – 45 phút",
+    content: "Làm bài chẩn đoán có bấm giờ để hệ thống mở đúng chương phù hợp với trình độ của bạn; kết quả hiển thị biểu đồ Đúng – Sai – Bỏ qua kèm nhận xét từ Cú Phi.",
+    tag: "Luyện tập"
+  },
+  {
+    id: "2026-12-10-result-screen",
+    date: "2026-12-10",
+    title: "Màn hình kết quả mới cho bài thi thử",
+    content: "Biểu đồ vòng tròn Đúng – Sai – Bỏ qua cùng linh vật Cú Phi động viên sau mỗi bài thi thử và bài test chẩn đoán.",
+    tag: "Tính năng"
+  }
+];
+const NOTIFICATIONS_READ_STORAGE_KEY = "triethoc_read_notifs";
 
 // Cấu hình Worker cho Mozilla PDF.js v3.11.174
 if (typeof window !== "undefined" && window.pdfjsLib) {
@@ -848,6 +892,23 @@ function syncQuizBannerModeDesc() {
   }
 }
 
+function getUserInitialLetter(user) {
+  const source = String((user && (user.displayName || user.email)) || "").trim();
+  if (!source) return "?";
+  const firstChar = Array.from(source)[0] || "?";
+  return firstChar.toLocaleUpperCase("vi-VN");
+}
+
+function formatAccountJoinDate(user) {
+  const rawCreation = user && user.metadata ? user.metadata.creationTime : "";
+  if (!rawCreation) return "—";
+  const parsed = new Date(rawCreation);
+  if (Number.isNaN(parsed.getTime())) return "—";
+  return String(parsed.getDate()).padStart(2, "0") + "/" +
+    String(parsed.getMonth() + 1).padStart(2, "0") + "/" +
+    parsed.getFullYear();
+}
+
 function syncSettingsStudentCardUI() {
   if (typeof document === "undefined") return;
   const nameEl = document.getElementById("settings-user-name");
@@ -856,17 +917,14 @@ function syncSettingsStudentCardUI() {
   const majorEl = document.getElementById("settings-user-major");
   const progEl = document.getElementById("settings-user-progress");
   const streakEl = document.getElementById("settings-user-streak");
+  const joinedEl = document.getElementById("settings-user-joined");
 
   if (activeStudentUser) {
     const displayName = activeStudentUser.displayName || activeStudentUser.email || "Sinh viên";
     if (nameEl) nameEl.textContent = displayName;
     if (emailEl) emailEl.textContent = activeStudentUser.email || "";
-    if (avatarEl) {
-      avatarEl.src = activeStudentUser.photoURL || DEFAULT_AVATAR_SVG;
-      avatarEl.onerror = function () {
-        avatarEl.src = DEFAULT_AVATAR_SVG;
-      };
-    }
+    if (avatarEl) avatarEl.textContent = getUserInitialLetter(activeStudentUser);
+    if (joinedEl) joinedEl.textContent = formatAccountJoinDate(activeStudentUser);
   }
 
   if (majorEl) {
@@ -875,7 +933,7 @@ function syncSettingsStudentCardUI() {
 
   if (progEl) {
     const totalLessons = getLessonKeys().length || 10;
-    progEl.textContent = completedLessons.size + " / " + totalLessons + " bài";
+    progEl.textContent = completedLessons.size + "/" + totalLessons;
   }
 
   if (streakEl && typeof getEffectiveStudyStreakDays === "function") {
@@ -889,6 +947,7 @@ function syncAllUserSettingsUI() {
   syncFloatingMascotVisibility();
   syncQuizBannerModeDesc();
   syncSettingsStudentCardUI();
+  syncBrowserNotifUI();
 }
 
 function escapeHtml(str) {
@@ -1015,6 +1074,7 @@ function setMobileSidebarOpen(isOpen) {
   const backdropEl = document.getElementById("sidebar-mobile-backdrop");
   if (sidebarEl) sidebarEl.classList.toggle("is-open", openFlag);
   if (backdropEl) backdropEl.classList.toggle("is-open", openFlag);
+  if (!openFlag) setNotificationPanelOpen(false);
 }
 
 /**
@@ -4398,6 +4458,7 @@ function setMockBottomDrawerOpen(isOpen) {
   const backdropEl = document.getElementById("mock-drawer-backdrop");
   if (drawerEl) drawerEl.classList.toggle("is-open", openFlag);
   if (backdropEl) backdropEl.classList.toggle("is-open", openFlag);
+  if (!openFlag) setNotificationPanelOpen(false);
 }
 
 function stopMockExamTimer() {
@@ -9359,6 +9420,582 @@ function closePlacementOnboardingModal(options) {
   }
 }
 
+/* ============================================================================
+   CỤM TIỆN ÍCH HỖ TRỢ & THÔNG BÁO (CHÂN SIDEBAR TRÁI) + MỤC 7: BÁO LỖI / GÓP Ý,
+   NHẮC HỌC TRÊN TRÌNH DUYỆT, ĐIỀU KHOẢN & QUYỀN RIÊNG TƯ, XÓA TÀI KHOẢN
+   Cấu hình liên hệ & danh sách thông báo nằm ở ĐẦU file (SUPPORT_*, APP_NOTIFICATIONS).
+   ============================================================================ */
+const FEEDBACK_ALLOWED_TYPES = ["Sai đáp án câu hỏi", "Lỗi hiển thị", "Góp ý tính năng"];
+const FEEDBACK_MIN_LEN = 10;
+const FEEDBACK_MAX_LEN = 1000;
+const FEEDBACK_SAVE_TIMEOUT_MS = 10000;
+const FEEDBACK_MAILTO_BODY_MAX_LEN = 700;
+const DELETE_ACCOUNT_CONFIRM_WORD = "XOA";
+
+let supportToastTimerId = null;
+
+/**
+ * Toast nổi cố định ở GIỮA-TRÊN màn hình (không dùng góc dưới phải — dành cho linh vật Cú Phi).
+ * Dùng thay #firebase-toast-banner vì banner đó nằm đầu vùng cuộn nên không thấy được khi đang ở cuối trang Cài đặt.
+ */
+function showSupportToast(message, type, durationMs) {
+  let toastEl = document.getElementById("support-toast");
+  if (!toastEl) {
+    toastEl = document.createElement("div");
+    toastEl.id = "support-toast";
+    toastEl.className = "support-toast";
+    toastEl.setAttribute("role", "status");
+    toastEl.setAttribute("aria-live", "polite");
+    document.body.appendChild(toastEl);
+  }
+  const safeType = (type === "success" || type === "warning") ? type : "info";
+  toastEl.textContent = String(message || "");
+  toastEl.className = "support-toast is-shown toast-" + safeType;
+  if (supportToastTimerId !== null) {
+    clearTimeout(supportToastTimerId);
+    supportToastTimerId = null;
+  }
+  const ms = typeof durationMs === "number" && durationMs > 0 ? durationMs : 5000;
+  supportToastTimerId = setTimeout(function () {
+    toastEl.classList.remove("is-shown");
+    supportToastTimerId = null;
+  }, ms);
+}
+let activeSupportModalEl = null;
+let supportModalReturnFocusEl = null;
+let isFeedbackSubmitting = false;
+let isAccountDeleteInFlight = false;
+
+function buildSupportMailtoUrl(subject, body) {
+  let url = "mailto:" + SUPPORT_EMAIL + "?subject=" + encodeURIComponent(subject || SUPPORT_MAIL_SUBJECT);
+  if (body) {
+    url += "&body=" + encodeURIComponent(body);
+  }
+  return url;
+}
+
+function applySupportLinks() {
+  document.querySelectorAll("[data-support-link]").forEach(function (el) {
+    const kind = el.getAttribute("data-support-link");
+    if (kind === "zalo") {
+      el.setAttribute("href", SUPPORT_ZALO_URL);
+      el.setAttribute("target", "_blank");
+      el.setAttribute("rel", "noopener");
+    } else if (kind === "mail") {
+      el.setAttribute("href", buildSupportMailtoUrl());
+    }
+  });
+}
+
+/* ---------- Chuông thông báo cập nhật ---------- */
+function readReadNotificationIds() {
+  try {
+    const raw = localStorage.getItem(NOTIFICATIONS_READ_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter(function (x) { return typeof x === "string"; }) : []);
+  } catch (err) {
+    console.warn("[Notifications] Không đọc được triethoc_read_notifs:", err);
+    return new Set();
+  }
+}
+
+function writeReadNotificationIds(idSet) {
+  try {
+    localStorage.setItem(NOTIFICATIONS_READ_STORAGE_KEY, JSON.stringify(Array.from(idSet)));
+  } catch (err) {
+    console.warn("[Notifications] Không lưu được triethoc_read_notifs:", err);
+  }
+}
+
+function formatNotificationDate(isoDate) {
+  const m = String(isoDate || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? m[3] + "/" + m[2] + "/" + m[1] : String(isoDate || "");
+}
+
+function renderNotificationCenter() {
+  const badgeEl = document.getElementById("sidebar-notif-badge");
+  const listEl = document.getElementById("sidebar-notif-list");
+  const countEl = document.getElementById("sidebar-notif-panel-count");
+  const markAllBtn = document.getElementById("sidebar-notif-markall-btn");
+  const bellBtn = document.getElementById("sidebar-notif-btn");
+  if (!listEl) return;
+
+  const readIds = readReadNotificationIds();
+  const unreadCount = APP_NOTIFICATIONS.filter(function (n) { return !readIds.has(n.id); }).length;
+
+  if (badgeEl) {
+    badgeEl.hidden = unreadCount === 0;
+    badgeEl.textContent = unreadCount > 9 ? "9+" : String(unreadCount);
+  }
+  if (bellBtn) {
+    const label = unreadCount > 0
+      ? "Thông báo cập nhật (" + unreadCount + " chưa đọc)"
+      : "Thông báo cập nhật (đã đọc hết)";
+    bellBtn.setAttribute("aria-label", label);
+  }
+  if (countEl) {
+    countEl.textContent = unreadCount > 0 ? unreadCount + " chưa đọc" : "Đã đọc hết";
+  }
+  if (markAllBtn) {
+    markAllBtn.disabled = unreadCount === 0;
+  }
+
+  listEl.innerHTML = APP_NOTIFICATIONS.map(function (n) {
+    const isUnread = !readIds.has(n.id);
+    return '<li class="sidebar-notif-item' + (isUnread ? " is-unread" : "") + '" data-notif-id="' + escapeHtml(n.id) + '"' +
+      ' tabindex="0" role="button" aria-label="' + escapeHtml(n.title + (isUnread ? " (chưa đọc)" : "")) + '">' +
+      '<span class="sidebar-notif-dot" aria-hidden="true"></span>' +
+      '<div class="sidebar-notif-item-body">' +
+      '<div class="sidebar-notif-item-top">' +
+      '<span class="sidebar-notif-tag">' + escapeHtml(n.tag) + "</span>" +
+      '<time class="sidebar-notif-date" datetime="' + escapeHtml(n.date) + '">' + escapeHtml(formatNotificationDate(n.date)) + "</time>" +
+      "</div>" +
+      '<strong class="sidebar-notif-title">' + escapeHtml(n.title) + "</strong>" +
+      '<p class="sidebar-notif-content">' + escapeHtml(n.content) + "</p>" +
+      "</div></li>";
+  }).join("");
+}
+
+function markNotificationRead(notifId) {
+  const readIds = readReadNotificationIds();
+  if (readIds.has(notifId)) return;
+  readIds.add(notifId);
+  writeReadNotificationIds(readIds);
+  renderNotificationCenter();
+}
+
+function markAllNotificationsRead() {
+  const readIds = readReadNotificationIds();
+  APP_NOTIFICATIONS.forEach(function (n) { readIds.add(n.id); });
+  writeReadNotificationIds(readIds);
+  renderNotificationCenter();
+}
+
+function setNotificationPanelOpen(isOpen, options) {
+  const panelEl = document.getElementById("sidebar-notif-panel");
+  const bellBtn = document.getElementById("sidebar-notif-btn");
+  if (!panelEl || !bellBtn) return;
+  const openFlag = Boolean(isOpen);
+  panelEl.hidden = !openFlag;
+  bellBtn.setAttribute("aria-expanded", openFlag ? "true" : "false");
+  if (openFlag) {
+    renderNotificationCenter();
+  } else if (options && options.restoreFocus) {
+    bellBtn.focus();
+  }
+}
+
+/* ---------- Thông báo nhắc học trên trình duyệt (Notification API) ---------- */
+function getBrowserNotificationState() {
+  if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+  return Notification.permission; // "granted" | "denied" | "default"
+}
+
+function syncBrowserNotifUI() {
+  const statusEl = document.getElementById("settings-notif-status");
+  const btnEl = document.getElementById("settings-notif-btn");
+  const state = getBrowserNotificationState();
+  if (statusEl) {
+    statusEl.classList.remove("is-on", "is-off", "is-default");
+    if (state === "granted") {
+      statusEl.textContent = "Đã bật";
+      statusEl.classList.add("is-on");
+    } else if (state === "denied") {
+      statusEl.textContent = "Đã tắt";
+      statusEl.classList.add("is-off");
+    } else if (state === "unsupported") {
+      statusEl.textContent = "Trình duyệt không hỗ trợ";
+      statusEl.classList.add("is-off");
+    } else {
+      statusEl.textContent = "Chưa cấp quyền";
+      statusEl.classList.add("is-default");
+    }
+  }
+  if (btnEl) {
+    btnEl.disabled = state === "unsupported";
+    btnEl.textContent = state === "granted" ? "✓ Đã bật" : (state === "denied" ? "🔕 Cách bật lại" : "🔔 Bật thông báo");
+  }
+}
+
+async function handleBrowserNotifButtonClick() {
+  const state = getBrowserNotificationState();
+  if (state === "unsupported") {
+    showSupportToast("Trình duyệt này không hỗ trợ thông báo (Notification API).", "warning", 4500);
+    return;
+  }
+  if (state === "granted") {
+    showSupportToast("🔔 Thông báo nhắc học đang bật. Để tắt: bấm biểu tượng ổ khóa cạnh địa chỉ web → Thông báo → Chặn.", "info", 6500);
+    return;
+  }
+  if (state === "denied") {
+    showSupportToast("🔕 Thông báo đang bị chặn. Hãy mở biểu tượng ổ khóa cạnh địa chỉ web → Thông báo → Cho phép, rồi tải lại trang.", "warning", 7000);
+    return;
+  }
+
+  let result = "default";
+  try {
+    result = await Notification.requestPermission();
+  } catch (err) {
+    console.error("[Notifications] Không thể xin quyền thông báo:", err);
+  }
+  syncBrowserNotifUI();
+
+  if (result === "granted") {
+    showSupportToast("🔔 Đã bật thông báo nhắc học trên trình duyệt.", "success", 4000);
+    try {
+      new Notification("Cú Phi nhắc học 📚", {
+        body: "Thông báo đã bật! Mỗi ngày dành vài phút ôn Triết học để giữ chuỗi tự học nhé."
+      });
+    } catch (err) {
+      console.warn("[Notifications] Không hiển thị được thông báo thử:", err);
+    }
+  } else if (result === "denied") {
+    showSupportToast("Bạn đã từ chối quyền thông báo. Có thể bật lại trong cài đặt trang web của trình duyệt.", "warning", 5500);
+  } else {
+    showSupportToast("Chưa cấp quyền thông báo (hộp thoại đã bị đóng).", "info", 3500);
+  }
+}
+
+/* ---------- Hộp thoại dùng chung ---------- */
+function getSupportModalFocusables(modalEl) {
+  return Array.from(modalEl.querySelectorAll("button, input, select, textarea, a[href]")).filter(function (el) {
+    return !el.disabled && el.offsetParent !== null;
+  });
+}
+
+function openSupportModal(modalId, focusTargetId) {
+  const modalEl = document.getElementById(modalId);
+  if (!modalEl) return;
+  if (activeSupportModalEl && activeSupportModalEl !== modalEl) {
+    closeSupportModal(true);
+  }
+  setNotificationPanelOpen(false);
+  supportModalReturnFocusEl = document.activeElement;
+  modalEl.classList.add("is-open");
+  modalEl.setAttribute("aria-hidden", "false");
+  activeSupportModalEl = modalEl;
+
+  const focusEl = (focusTargetId && document.getElementById(focusTargetId)) || getSupportModalFocusables(modalEl)[0];
+  if (focusEl) {
+    setTimeout(function () { focusEl.focus(); }, 30);
+  }
+}
+
+function closeSupportModal(skipFocusRestore) {
+  if (!activeSupportModalEl) return;
+  if (activeSupportModalEl.id === "delete-account-modal" && isAccountDeleteInFlight) return;
+  activeSupportModalEl.classList.remove("is-open");
+  activeSupportModalEl.setAttribute("aria-hidden", "true");
+  activeSupportModalEl = null;
+  if (!skipFocusRestore && supportModalReturnFocusEl && typeof supportModalReturnFocusEl.focus === "function") {
+    supportModalReturnFocusEl.focus();
+  }
+  supportModalReturnFocusEl = null;
+}
+
+/* ---------- Báo lỗi / Góp ý (Firestore: feedback) ---------- */
+function updateFeedbackCounter() {
+  const textareaEl = document.getElementById("feedback-content");
+  const counterEl = document.getElementById("feedback-counter");
+  if (textareaEl && counterEl) {
+    counterEl.textContent = textareaEl.value.length + " / " + FEEDBACK_MAX_LEN;
+  }
+}
+
+function setFeedbackError(message) {
+  const errEl = document.getElementById("feedback-error");
+  if (errEl) errEl.textContent = message || "";
+}
+
+function openFeedbackMailFallback(type, content, reasonText) {
+  const trimmedForMail = content.length > FEEDBACK_MAILTO_BODY_MAX_LEN
+    ? content.slice(0, FEEDBACK_MAILTO_BODY_MAX_LEN) + "… (nội dung dài, đã rút gọn)"
+    : content;
+  const body = "Loại phản hồi: " + type + "\n\n" + trimmedForMail +
+    "\n\n---\nTài khoản: " + ((activeStudentUser && activeStudentUser.email) || "(chưa rõ)") +
+    "\nTrang: " + window.location.pathname + window.location.hash;
+
+  let clipboardNote = "";
+  if (content.length > FEEDBACK_MAILTO_BODY_MAX_LEN && navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText("Loại phản hồi: " + type + "\n\n" + content).then(function () {
+      showSupportToast("Nội dung đầy đủ đã được sao chép vào clipboard — hãy dán vào thư nếu bị cắt.", "info", 6000);
+    }).catch(function () { /* bỏ qua */ });
+    clipboardNote = " Nội dung dài nên đã sao chép bản đầy đủ vào clipboard.";
+  }
+
+  window.location.href = buildSupportMailtoUrl("[PHI1001] " + type, body);
+  showSupportToast(reasonText + " Đang mở ứng dụng email để gửi thay thế." + clipboardNote, "warning", 7000);
+}
+
+async function handleFeedbackSubmit(event) {
+  event.preventDefault();
+  if (isFeedbackSubmitting) return;
+
+  const typeEl = document.getElementById("feedback-type");
+  const textareaEl = document.getElementById("feedback-content");
+  const submitBtn = document.getElementById("feedback-submit-btn");
+  if (!typeEl || !textareaEl) return;
+
+  const type = FEEDBACK_ALLOWED_TYPES.indexOf(typeEl.value) !== -1 ? typeEl.value : FEEDBACK_ALLOWED_TYPES[0];
+  const content = textareaEl.value.trim();
+
+  if (content.length < FEEDBACK_MIN_LEN) {
+    setFeedbackError("Nội dung cần tối thiểu " + FEEDBACK_MIN_LEN + " ký tự (hiện có " + content.length + ").");
+    textareaEl.focus();
+    return;
+  }
+  if (content.length > FEEDBACK_MAX_LEN) {
+    setFeedbackError("Nội dung tối đa " + FEEDBACK_MAX_LEN + " ký tự.");
+    textareaEl.focus();
+    return;
+  }
+  setFeedbackError("");
+
+  const finishUi = function () {
+    isFeedbackSubmitting = false;
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Gửi phản hồi";
+    }
+  };
+
+  isFeedbackSubmitting = true;
+  if (submitBtn) {
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Đang gửi...";
+  }
+
+  if (!activeStudentUser || !db) {
+    finishUi();
+    closeSupportModal(true);
+    openFeedbackMailFallback(type, content, "Chưa kết nối được tài khoản/Firestore.");
+    return;
+  }
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    finishUi();
+    closeSupportModal(true);
+    openFeedbackMailFallback(type, content, "Bạn đang offline.");
+    return;
+  }
+
+  try {
+    const payload = {
+      uid: activeStudentUser.uid,
+      email: activeStudentUser.email || "",
+      type: type,
+      content: content,
+      page: (window.location.pathname + window.location.hash).slice(0, 300),
+      createdAt: serverTimestamp()
+    };
+    // addDoc có thể treo vô hạn khi mất mạng (ghi vào hàng đợi) → giới hạn thời gian chờ rồi dùng mailto: dự phòng
+    await Promise.race([
+      addDoc(collection(db, "feedback"), payload),
+      new Promise(function (_, reject) {
+        setTimeout(function () {
+          const timeoutErr = new Error("Hết thời gian chờ máy chủ.");
+          timeoutErr.code = "timeout";
+          reject(timeoutErr);
+        }, FEEDBACK_SAVE_TIMEOUT_MS);
+      })
+    ]);
+    textareaEl.value = "";
+    updateFeedbackCounter();
+    finishUi();
+    closeSupportModal();
+    showSupportToast("✓ Đã gửi phản hồi. Cảm ơn bạn đã giúp hoàn thiện website!", "success", 4500);
+  } catch (err) {
+    console.error("[Feedback Error] Không lưu được góp ý lên Firestore:", err);
+    finishUi();
+    closeSupportModal(true);
+    const code = err && err.code ? String(err.code) : "";
+    const reason = code === "permission-denied"
+      ? "Không đủ quyền ghi góp ý lên máy chủ."
+      : "Không gửi được góp ý lên máy chủ.";
+    openFeedbackMailFallback(type, content, reason);
+  }
+}
+
+/* ---------- Xóa tài khoản (xác nhận 2 lớp: cảnh báo + gõ XOA) ---------- */
+function syncDeleteConfirmButtonState() {
+  const inputEl = document.getElementById("delete-confirm-input");
+  const confirmBtn = document.getElementById("delete-confirm-btn");
+  if (!inputEl || !confirmBtn) return;
+  confirmBtn.disabled = isAccountDeleteInFlight || inputEl.value.trim() !== DELETE_ACCOUNT_CONFIRM_WORD;
+}
+
+function openDeleteAccountModal() {
+  const inputEl = document.getElementById("delete-confirm-input");
+  const statusEl = document.getElementById("delete-account-status");
+  if (inputEl) {
+    inputEl.value = "";
+    inputEl.disabled = false;
+  }
+  if (statusEl) statusEl.textContent = "";
+  syncDeleteConfirmButtonState();
+  openSupportModal("delete-account-modal", "delete-confirm-input");
+}
+
+async function handleDeleteAccountConfirm() {
+  const inputEl = document.getElementById("delete-confirm-input");
+  const confirmBtn = document.getElementById("delete-confirm-btn");
+  const cancelBtn = document.getElementById("delete-cancel-btn");
+  const statusEl = document.getElementById("delete-account-status");
+  if (!inputEl || !confirmBtn || isAccountDeleteInFlight) return;
+  if (inputEl.value.trim() !== DELETE_ACCOUNT_CONFIRM_WORD) {
+    syncDeleteConfirmButtonState();
+    return;
+  }
+
+  isAccountDeleteInFlight = true;
+  inputEl.disabled = true;
+  if (cancelBtn) cancelBtn.disabled = true;
+  confirmBtn.disabled = true;
+  confirmBtn.textContent = "Đang xóa...";
+  if (statusEl) statusEl.textContent = "Đang xóa dữ liệu — vui lòng không đóng trang. Có thể cần xác thực lại bằng Google.";
+
+  let result = null;
+  try {
+    result = await deleteStudentAccount();
+  } catch (err) {
+    console.error("[Account Delete] Lỗi không mong đợi:", err);
+    result = { ok: false, message: "Đã xảy ra lỗi không mong đợi khi xóa tài khoản." };
+  }
+
+  if (result && result.ok) {
+    return; // auth.js đã dọn Web Storage và đang chuyển về trang đăng nhập
+  }
+
+  isAccountDeleteInFlight = false;
+  inputEl.disabled = false;
+  if (cancelBtn) cancelBtn.disabled = false;
+  confirmBtn.textContent = "🗑️ Xóa vĩnh viễn";
+  syncDeleteConfirmButtonState();
+  const failMsg = (result && result.message) || "Không thể xóa tài khoản.";
+  if (statusEl) statusEl.textContent = failMsg;
+  showSupportToast(failMsg, "warning", 8000);
+}
+
+/* ---------- Khởi tạo & gắn sự kiện ---------- */
+function initSupportAndAccountFeatures() {
+  applySupportLinks();
+  renderNotificationCenter();
+  syncBrowserNotifUI();
+
+  const bellBtn = document.getElementById("sidebar-notif-btn");
+  const panelEl = document.getElementById("sidebar-notif-panel");
+  const listEl = document.getElementById("sidebar-notif-list");
+  const markAllBtn = document.getElementById("sidebar-notif-markall-btn");
+
+  if (bellBtn && panelEl) {
+    bellBtn.addEventListener("click", function () {
+      setNotificationPanelOpen(panelEl.hidden);
+    });
+  }
+  if (markAllBtn) {
+    markAllBtn.addEventListener("click", markAllNotificationsRead);
+  }
+  if (listEl) {
+    const activateItem = function (target) {
+      const itemEl = target && target.closest ? target.closest("[data-notif-id]") : null;
+      if (itemEl) markNotificationRead(itemEl.getAttribute("data-notif-id"));
+    };
+    listEl.addEventListener("click", function (e) { activateItem(e.target); });
+    listEl.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        activateItem(e.target);
+      }
+    });
+  }
+  document.addEventListener("click", function (e) {
+    if (!panelEl || panelEl.hidden) return;
+    const barEl = document.getElementById("sidebar-utility-bar");
+    if (barEl && !barEl.contains(e.target)) {
+      setNotificationPanelOpen(false);
+    }
+  });
+  window.addEventListener("storage", function (e) {
+    if (e.key === NOTIFICATIONS_READ_STORAGE_KEY) renderNotificationCenter();
+  });
+
+  const settingsFeedbackBtn = document.getElementById("settings-feedback-btn");
+  if (settingsFeedbackBtn) {
+    settingsFeedbackBtn.addEventListener("click", function () {
+      setFeedbackError("");
+      updateFeedbackCounter();
+      openSupportModal("feedback-modal", "feedback-content");
+    });
+  }
+  const settingsTermsBtn = document.getElementById("settings-terms-btn");
+  if (settingsTermsBtn) {
+    settingsTermsBtn.addEventListener("click", function () { openSupportModal("terms-modal"); });
+  }
+  const settingsNotifBtn = document.getElementById("settings-notif-btn");
+  if (settingsNotifBtn) {
+    settingsNotifBtn.addEventListener("click", handleBrowserNotifButtonClick);
+  }
+  const settingsDeleteBtn = document.getElementById("settings-delete-account-btn");
+  if (settingsDeleteBtn) {
+    settingsDeleteBtn.addEventListener("click", openDeleteAccountModal);
+  }
+
+  document.querySelectorAll(".support-modal-overlay").forEach(function (overlayEl) {
+    overlayEl.addEventListener("mousedown", function (e) {
+      if (e.target === overlayEl) closeSupportModal();
+    });
+    overlayEl.querySelectorAll("[data-support-modal-close]").forEach(function (closeEl) {
+      closeEl.addEventListener("click", function () { closeSupportModal(); });
+    });
+  });
+
+  const feedbackForm = document.getElementById("feedback-form");
+  if (feedbackForm) {
+    feedbackForm.addEventListener("submit", handleFeedbackSubmit);
+  }
+  const feedbackTextarea = document.getElementById("feedback-content");
+  if (feedbackTextarea) {
+    feedbackTextarea.addEventListener("input", function () {
+      updateFeedbackCounter();
+      setFeedbackError("");
+    });
+  }
+
+  const deleteInput = document.getElementById("delete-confirm-input");
+  if (deleteInput) {
+    deleteInput.addEventListener("input", syncDeleteConfirmButtonState);
+  }
+  const deleteConfirmBtn = document.getElementById("delete-confirm-btn");
+  if (deleteConfirmBtn) {
+    deleteConfirmBtn.addEventListener("click", handleDeleteAccountConfirm);
+  }
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") {
+      if (activeSupportModalEl) {
+        closeSupportModal();
+        return;
+      }
+      if (panelEl && !panelEl.hidden) {
+        setNotificationPanelOpen(false, { restoreFocus: true });
+      }
+      return;
+    }
+    if (e.key === "Tab" && activeSupportModalEl) {
+      const focusables = getSupportModalFocusables(activeSupportModalEl);
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
+  });
+}
+
 function bindUIEventListeners() {
   // 1. Điều hướng 5 Tab trên Sidebar & Liên kết Logo về Tổng quan
   document.querySelectorAll(".sidebar-nav-item").forEach(function (btn) {
@@ -11222,6 +11859,7 @@ document.addEventListener("DOMContentLoaded", function () {
   renderCurrentDateFormatted();
   renderMonthlyActivityHeatmap();
   bindUIEventListeners();
+  initSupportAndAccountFeatures();
 
   // Khôi phục tab đang mở từ URL Hash ngay khi tải trang (giữ nguyên tab khi nhấn F5)
   const initialHashView = resolveViewIdFromUrlHash(window.location.hash);
