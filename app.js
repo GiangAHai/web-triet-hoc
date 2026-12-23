@@ -1503,6 +1503,7 @@ function switchDashboardView(targetViewId, options) {
   if (mainCanvas) {
     mainCanvas.scrollTop = 0;
     mainCanvas.classList.toggle("is-companion-mode", isCompanionView);
+    mainCanvas.classList.toggle("is-settings-mode", targetViewId === "view-settings");
   }
 
   syncFloatingMascotVisibility();
@@ -11110,19 +11111,21 @@ function syncBrowserNotifUI() {
       statusEl.textContent = "Đã bật";
       statusEl.classList.add("is-on");
     } else if (state === "denied") {
-      statusEl.textContent = "Đã tắt";
+      statusEl.textContent = "Đã chặn";
       statusEl.classList.add("is-off");
     } else if (state === "unsupported") {
-      statusEl.textContent = "Trình duyệt không hỗ trợ";
+      statusEl.textContent = "Không hỗ trợ";
       statusEl.classList.add("is-off");
     } else {
-      statusEl.textContent = "Chưa cấp quyền";
+      statusEl.textContent = "Chưa bật";
       statusEl.classList.add("is-default");
     }
   }
   if (btnEl) {
     btnEl.disabled = state === "unsupported";
-    btnEl.textContent = state === "granted" ? "✓ Đã bật" : (state === "denied" ? "🔕 Cách bật lại" : "🔔 Bật thông báo");
+    if (!btnEl.classList.contains("settings-row-btn")) {
+      btnEl.textContent = state === "granted" ? "✓ Đã bật" : (state === "denied" ? "🔕 Cách bật lại" : "🔔 Bật thông báo");
+    }
   }
 }
 
@@ -11530,20 +11533,31 @@ function bindUIEventListeners() {
   });
 
   // 2. Nút Đăng xuất chuẩn qua ./auth.js (có bảo vệ khi đang làm bài thi thử)
+  async function handleStudentLogoutClick(triggerBtn) {
+    if (mockExamIsRunning) {
+      const confirmLogout = window.confirm(
+        "Bạn đang trong thời gian làm bài thi thử. Đăng xuất bây giờ sẽ hủy bài làm hiện tại. Bạn có chắc chắn muốn đăng xuất?"
+      );
+      if (!confirmLogout) return;
+      stopMockExamTimer();
+      mockExamIsRunning = false;
+      clearActiveMockExamSession();
+    }
+    if (triggerBtn) triggerBtn.disabled = true;
+    await logoutStudent();
+  }
+
   const guardLogoutBtn = document.getElementById("guard-logout-btn");
   if (guardLogoutBtn) {
-    guardLogoutBtn.addEventListener("click", async function () {
-      if (mockExamIsRunning) {
-        const confirmLogout = window.confirm(
-          "Bạn đang trong thời gian làm bài thi thử. Đăng xuất bây giờ sẽ hủy bài làm hiện tại. Bạn có chắc chắn muốn đăng xuất?"
-        );
-        if (!confirmLogout) return;
-        stopMockExamTimer();
-        mockExamIsRunning = false;
-        clearActiveMockExamSession();
-      }
-      guardLogoutBtn.disabled = true;
-      await logoutStudent();
+    guardLogoutBtn.addEventListener("click", function () {
+      handleStudentLogoutClick(guardLogoutBtn);
+    });
+  }
+
+  const settingsLogoutBtn = document.getElementById("settings-logout-btn");
+  if (settingsLogoutBtn) {
+    settingsLogoutBtn.addEventListener("click", function () {
+      handleStudentLogoutClick(settingsLogoutBtn);
     });
   }
 
