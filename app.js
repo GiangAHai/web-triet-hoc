@@ -50,10 +50,10 @@ import {
 /* ============================================================================
    CẤU HÌNH LIÊN HỆ & THÔNG BÁO CẬP NHẬT — SỬA TRỰC TIẾP TẠI ĐÂY
    ============================================================================ */
-// Link mời nhóm Zalo học tập (thay bằng link nhóm thật của bạn)
-const SUPPORT_ZALO_URL = "https://zalo.me/g/thay-link-nhom-zalo-cua-ban";
+// Link mời nhóm Zalo học tập
+const SUPPORT_ZALO_URL = "https://zalo.me/g/urwafj4d8peux16uilpt";
 // Email nhận thư hỗ trợ & góp ý dự phòng
-const SUPPORT_EMAIL = "hotro.triethoc@gmail.com";
+const SUPPORT_EMAIL = "gianghai2k6@gmail.com";
 // Tiêu đề thư mặc định khi bấm nút Email / Gửi thư hỗ trợ
 const SUPPORT_MAIL_SUBJECT = "[PHI1001] Ho tro hoc tap";
 // Danh sách thông báo cập nhật (mới nhất ở đầu). Thêm mục mới = thêm 1 object với id KHÔNG trùng.
@@ -478,23 +478,6 @@ function applyThemeFromSettings() {
       btn.classList.toggle("is-active", isSelected);
       btn.setAttribute("aria-checked", isSelected ? "true" : "false");
     });
-
-    const noteEl = document.getElementById("settings-theme-status-note");
-    if (noteEl) {
-      const now = new Date();
-      const timeStr = String(now.getHours()).padStart(2, "0") + ":" + String(now.getMinutes()).padStart(2, "0");
-      if (userSettings.themeMode === "auto") {
-        noteEl.textContent =
-          "Đang áp dụng: Giao diện " + (effectiveTheme === "dark" ? "Tối" : "Sáng") +
-          " theo giờ hệ thống (" + timeStr + " • Tối 18:00 – 05:59, Sáng 06:00 – 17:59). Trang PDF Slide & Giáo trình luôn giữ độ tương phản chuẩn.";
-      } else if (userSettings.themeMode === "dark") {
-        noteEl.textContent =
-          "Đang áp dụng: Giao diện Luôn tối cố định (#0F172A / #1E293B). Trang PDF Slide & Giáo trình giữ nguyên màu sách gốc không đảo màu.";
-      } else {
-        noteEl.textContent =
-          "Đang áp dụng: Giao diện Luôn sáng cố định. Khung xem PDF Slide & Giáo trình giữ độ tương phản chuẩn.";
-      }
-    }
   }
   return effectiveTheme;
 }
@@ -1109,17 +1092,6 @@ function syncAudioControlsUI() {
   const volLabel = document.getElementById("setting-bgm-volume-value");
   if (volLabel) {
     volLabel.textContent = userSettings.bgmVolume + "%";
-  }
-
-  const hintEl = document.getElementById("setting-bgm-status-hint");
-  if (hintEl) {
-    if (userSettings.bgmEnabled && studyAudioEngine.isPlayingBgm) {
-      hintEl.textContent = "🎵 Đang phát: " + presetLabel + " (" + userSettings.bgmVolume + "%). Bạn có thể tắt nhanh từ nút loa trên Topbar.";
-    } else if (userSettings.bgmEnabled && !studyAudioEngine.isPlayingBgm) {
-      hintEl.textContent = "⏳ Nhạc nền (" + presetLabel + ") đã bật — chạm bất kỳ đâu trên trang để trình duyệt cho phép phát âm thanh.";
-    } else {
-      hintEl.textContent = "💡 Có thể bật/tắt nhanh nhạc nền ở mọi màn hình qua biểu tượng loa trên thanh Topbar góc phải trên.";
-    }
   }
 }
 
@@ -10995,7 +10967,7 @@ function applySupportLinks() {
     if (kind === "zalo") {
       el.setAttribute("href", SUPPORT_ZALO_URL);
       el.setAttribute("target", "_blank");
-      el.setAttribute("rel", "noopener");
+      el.setAttribute("rel", "noopener noreferrer");
     } else if (kind === "mail") {
       el.setAttribute("href", buildSupportMailtoUrl());
     }
@@ -13415,14 +13387,6 @@ function bindUIEventListeners() {
       renderQuizView();
       renderAdaptiveQuizDrillSection();
       showFriendlyBanner("↻ Đã khôi phục toàn bộ cài đặt về mặc định.", "info", 3200);
-    });
-  }
-
-  const settingsOpenPracticeBtn = document.getElementById("settings-open-practice-btn");
-  if (settingsOpenPracticeBtn) {
-    settingsOpenPracticeBtn.addEventListener("click", function () {
-      switchDashboardView("view-practice");
-      switchPracticeMode("practice-pane-single");
     });
   }
 
