@@ -62,6 +62,21 @@ function jsonResponse(payload, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(payload), { status: status, headers: headers });
 }
 
+function getProxyEnvDiagnostics(env) {
+  return {
+    hasProxyUrl: Boolean(String(env?.GEMINI_PROXY_URL || "").trim()),
+    hasProxySecret: Boolean(String(env?.GEMINI_PROXY_SECRET || "").trim())
+  };
+}
+
+function errorJsonResponse(env, payload, status = 400, extraHeaders = {}) {
+  return jsonResponse(
+    Object.assign({}, payload, getProxyEnvDiagnostics(env)),
+    status,
+    extraHeaders
+  );
+}
+
 function isAllowedOriginOrReferer(request) {
   const originHeader = request.headers.get("Origin") || "";
   const refererHeader = request.headers.get("Referer") || "";
@@ -1478,14 +1493,13 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
  * Trả về null nếu chưa cấu hình GEMINI_PROXY_URL để giữ nguyên luồng gọi trực tiếp.
  */
 async function callGeminiViaOptionalProxy({ env, model, payload, friendlyMsg }) {
-  const proxyUrl =
-    env && typeof env.GEMINI_PROXY_URL === "string" ? env.GEMINI_PROXY_URL.trim() : "";
+  const proxyUrl = String(env?.GEMINI_PROXY_URL || "").trim();
   if (!proxyUrl) {
     return null;
   }
 
-  const proxySecret =
-    env && typeof env.GEMINI_PROXY_SECRET === "string" ? env.GEMINI_PROXY_SECRET.trim() : "";
+  const proxySecret = String(env?.GEMINI_PROXY_SECRET || "").trim();
+  const proxyDiag = getProxyEnvDiagnostics(env);
   const effectiveModel = model || GEMINI_MODEL;
   const effectiveFriendlyMsg = friendlyMsg || FRIENDLY_AI_MAINTENANCE_MSG;
   const serverKeyCount = collectServerGeminiKeys(env).length;
@@ -1511,7 +1525,9 @@ async function callGeminiViaOptionalProxy({ env, model, payload, friendlyMsg }) 
       colo: "proxy",
       serverKeyCount: serverKeyCount,
       model: effectiveModel,
-      providerStatus: providerStatus
+      providerStatus: providerStatus,
+      hasProxyUrl: proxyDiag.hasProxyUrl,
+      hasProxySecret: proxyDiag.hasProxySecret
     };
   };
 
@@ -1586,9 +1602,9 @@ async function callGeminiViaOptionalProxy({ env, model, payload, friendlyMsg }) 
 }
 
 export async function onRequestOptions(context) {
-  const { request } = context;
+  const { request, env } = context;
   if (!isAllowedOriginOrReferer(request)) {
-    return jsonResponse({ error: "Origin không được phép truy cập." }, 403);
+    return errorJsonResponse(env, { error: "Origin không được phép truy cập." }, 403);
   }
   return new Response(null, {
     status: 204,
@@ -1600,10 +1616,12 @@ export async function onRequestPost(context) {
   const { request, env } = context;
   const corsHeaders = buildCorsHeaders(request);
   const cfColo = request.cf?.colo || "unknown";
+  const { hasProxyUrl } = getProxyEnvDiagnostics(env);
 
   // 1. Kiểm tra Origin / Referer hợp lệ
   if (!isAllowedOriginOrReferer(request)) {
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       { error: "Yêu cầu bị từ chối do nguồn truy cập (Origin/Referer) không hợp lệ." },
       403,
       corsHeaders
@@ -1612,12 +1630,10 @@ export async function onRequestPost(context) {
 
   // 2. Gom danh sách Gemini API Key hoàn toàn từ biến môi trường phía server (GEMINI_API_KEYS + GEMINI_API_KEY)
   const serverKeys = collectServerGeminiKeys(env);
-  const hasProxyUrl = Boolean(
-    env && typeof env.GEMINI_PROXY_URL === "string" && env.GEMINI_PROXY_URL.trim()
-  );
   if (serverKeys.length === 0 && !hasProxyUrl) {
     console.error("[api/ai] NO_SERVER_KEYS colo=" + cfColo + " model=" + GEMINI_MODEL);
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       {
         ok: false,
         error: FRIENDLY_AI_MAINTENANCE_MSG,
@@ -1642,7 +1658,8 @@ export async function onRequestPost(context) {
   try {
     authResult = await verifyFirebaseIdToken(request.headers.get("Authorization"), expectedProjectId);
   } catch (verifyErr) {
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       { error: "Không thể xác thực phiên đăng nhập: " + (verifyErr.message || "Lỗi JWK.") },
       401,
       corsHeaders
@@ -1650,12 +1667,13 @@ export async function onRequestPost(context) {
   }
 
   if (!authResult.valid) {
-    return jsonResponse({ error: authResult.reason }, 401, corsHeaders);
+    return errorJsonResponse(env, { error: authResult.reason }, 401, corsHeaders);
   }
 
   // 4. Chống spam tần suất cao theo UID
   if (!checkUidRateLimit(authResult.uid)) {
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       { error: "Bạn đang gửi yêu cầu AI quá nhanh. Vui lòng đợi khoảng 30–60 giây rồi thử lại." },
       429,
       corsHeaders
@@ -1667,11 +1685,12 @@ export async function onRequestPost(context) {
   try {
     rawBodyText = await request.text();
   } catch (e) {
-    return jsonResponse({ error: "Không thể đọc nội dung yêu cầu." }, 400, corsHeaders);
+    return errorJsonResponse(env, { error: "Không thể đọc nội dung yêu cầu." }, 400, corsHeaders);
   }
 
   if (rawBodyText.length > 36000) {
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       { error: "Dữ liệu gửi lên vượt quá giới hạn cho phép (tối đa 8.000 ký tự nội dung)." },
       400,
       corsHeaders
@@ -1682,7 +1701,7 @@ export async function onRequestPost(context) {
   try {
     body = JSON.parse(rawBodyText);
   } catch (e) {
-    return jsonResponse({ error: "Định dạng JSON gửi lên không hợp lệ." }, 400, corsHeaders);
+    return errorJsonResponse(env, { error: "Định dạng JSON gửi lên không hợp lệ." }, 400, corsHeaders);
   }
 
   const mode = body && typeof body.mode === "string" ? body.mode.trim() : "";
@@ -1708,14 +1727,16 @@ export async function onRequestPost(context) {
     } else if (mode === "diagnostic_report") {
       geminiPayload = buildDiagnosticReportGeminiPayload(body);
     } else {
-      return jsonResponse(
+      return errorJsonResponse(
+        env,
         { error: "Chế độ AI không hợp lệ (chỉ hỗ trợ chat, grade_essay, explain_mistake, socratic_viva, adaptive_drill, diagnostic_report)." },
         400,
         corsHeaders
       );
     }
   } catch (validationErr) {
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       { error: validationErr.message || "Dữ liệu đầu vào không hợp lệ." },
       validationErr.status || 400,
       corsHeaders
@@ -1749,7 +1770,8 @@ export async function onRequestPost(context) {
       model: GEMINI_MODEL,
       providerStatus: failoverOutcome.providerStatus ?? null
     };
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       errBody,
       failoverOutcome.status || 502,
       corsHeaders
@@ -1771,7 +1793,8 @@ export async function onRequestPost(context) {
 
   if (!rawReplyText.trim()) {
     console.error("[api/ai] EMPTY_RESPONSE colo=" + activeColo + " model=" + GEMINI_MODEL);
-    return jsonResponse(
+    return errorJsonResponse(
+      env,
       {
         ok: false,
         error: FRIENDLY_AI_MAINTENANCE_MSG,
@@ -1795,7 +1818,8 @@ export async function onRequestPost(context) {
         corsHeaders
       );
     } catch (parseErr) {
-      return jsonResponse(
+      return errorJsonResponse(
+        env,
         { error: "Định dạng điểm trả về từ AI không hợp lệ, chuyển sang chế độ chấm dự phòng." },
         502,
         corsHeaders
@@ -1812,7 +1836,8 @@ export async function onRequestPost(context) {
         corsHeaders
       );
     } catch (parseErr) {
-      return jsonResponse(
+      return errorJsonResponse(
+        env,
         { error: "Phản hồi vấn đáp từ AI chưa đúng định dạng JSON, vui lòng thử gửi lại." },
         502,
         corsHeaders
@@ -1829,7 +1854,8 @@ export async function onRequestPost(context) {
         corsHeaders
       );
     } catch (parseErr) {
-      return jsonResponse(
+      return errorJsonResponse(
+        env,
         { error: "Dữ liệu luyện tập thích ứng từ AI chưa hợp lệ, vui lòng bấm tạo lại." },
         502,
         corsHeaders
@@ -1846,7 +1872,8 @@ export async function onRequestPost(context) {
         corsHeaders
       );
     } catch (parseErr) {
-      return jsonResponse(
+      return errorJsonResponse(
+        env,
         { error: "Báo cáo chẩn đoán từ AI chưa đúng định dạng JSON, hệ thống sẽ dùng phân tích dự phòng." },
         502,
         corsHeaders
