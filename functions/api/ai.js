@@ -1472,6 +1472,119 @@ async function callGeminiWithKeyFailover(geminiPayload, keyCandidates, meta) {
   };
 }
 
+/**
+ * Chuyển tiếp yêu cầu gọi Gemini qua proxy ngoài (Google Apps Script Web App hoặc Node/Vercel)
+ * nếu biến môi trường GEMINI_PROXY_URL được cấu hình nhằm tránh lỗi GEO_BLOCKED ở một số colo Edge.
+ * Trả về null nếu chưa cấu hình GEMINI_PROXY_URL để giữ nguyên luồng gọi trực tiếp.
+ */
+async function callGeminiViaOptionalProxy({ env, model, payload, friendlyMsg }) {
+  const proxyUrl =
+    env && typeof env.GEMINI_PROXY_URL === "string" ? env.GEMINI_PROXY_URL.trim() : "";
+  if (!proxyUrl) {
+    return null;
+  }
+
+  const proxySecret =
+    env && typeof env.GEMINI_PROXY_SECRET === "string" ? env.GEMINI_PROXY_SECRET.trim() : "";
+  const effectiveModel = model || GEMINI_MODEL;
+  const effectiveFriendlyMsg = friendlyMsg || FRIENDLY_AI_MAINTENANCE_MSG;
+  const serverKeyCount = collectServerGeminiKeys(env).length;
+  const sanitizeKeyText = function (txt) {
+    return String(txt || "").replace(/AIza[0-9A-Za-z_-]{10,}|AQ\.[0-9A-Za-z._-]{10,}/g, "[API_KEY]");
+  };
+  const buildProxyError = function (errorCode, statusCode, providerStatus, detail) {
+    const safeDetail = sanitizeKeyText(detail);
+    console.error(
+      "[api/ai] " +
+        errorCode +
+        " colo=proxy model=" +
+        effectiveModel +
+        " providerStatus=" +
+        String(providerStatus) +
+        (safeDetail ? " detail=" + safeDetail : "")
+    );
+    return {
+      ok: false,
+      status: statusCode,
+      error: effectiveFriendlyMsg,
+      errorCode: errorCode,
+      colo: "proxy",
+      serverKeyCount: serverKeyCount,
+      model: effectiveModel,
+      providerStatus: providerStatus
+    };
+  };
+
+  const headers = {
+    "Content-Type": "application/json"
+  };
+  if (proxySecret) {
+    headers["x-proxy-secret"] = proxySecret;
+  }
+
+  let proxyResp;
+  let rawText = "";
+  try {
+    proxyResp = await fetch(proxyUrl, {
+      method: "POST",
+      redirect: "follow",
+      headers: headers,
+      body: JSON.stringify({
+        model: effectiveModel,
+        payload: payload,
+        proxySecret: proxySecret
+      })
+    });
+    rawText = await proxyResp.text();
+  } catch (networkErr) {
+    const rawNetMsg =
+      networkErr && networkErr.message
+        ? String(networkErr.message)
+        : "Lỗi kết nối mạng tới proxy Gemini.";
+    return buildProxyError("PROXY_NETWORK_ERROR", 502, null, rawNetMsg);
+  }
+
+  const httpStatus = typeof proxyResp.status === "number" ? proxyResp.status : null;
+  let proxyJson;
+  try {
+    proxyJson = JSON.parse(rawText);
+  } catch (parseErr) {
+    return buildProxyError("PROXY_INVALID_RESPONSE", 502, httpStatus, "non_json_response");
+  }
+
+  if (!proxyJson || typeof proxyJson !== "object" || Array.isArray(proxyJson)) {
+    return buildProxyError("PROXY_INVALID_RESPONSE", 502, httpStatus, "invalid_json_shape");
+  }
+
+  if (proxyJson.ok === true) {
+    if (!proxyJson.data || typeof proxyJson.data !== "object") {
+      return buildProxyError("PROXY_INVALID_RESPONSE", 502, httpStatus, "missing_data");
+    }
+    return {
+      ok: true,
+      data: proxyJson.data,
+      colo: "proxy"
+    };
+  }
+
+  if (proxyJson.ok === false || !proxyResp.ok) {
+    const providerStatus =
+      typeof proxyJson.providerStatus === "number"
+        ? proxyJson.providerStatus
+        : (!proxyResp.ok && httpStatus !== null ? httpStatus : null);
+    const errorCode =
+      typeof proxyJson.errorCode === "string" && proxyJson.errorCode.trim()
+        ? proxyJson.errorCode.trim()
+        : (!proxyResp.ok ? "PROXY_HTTP_" + String(proxyResp.status) : "PROXY_ERROR");
+    const responseStatus =
+      providerStatus === 429 || errorCode === "RATE_LIMIT_OR_QUOTA" ? 429 : 502;
+    const rawDetail = proxyJson.detail || proxyJson.error || "";
+    return buildProxyError(errorCode, responseStatus, providerStatus, rawDetail);
+  }
+
+  return buildProxyError("PROXY_INVALID_RESPONSE", 502, httpStatus, "missing_ok_flag");
+}
+
 export async function onRequestOptions(context) {
   const { request } = context;
   if (!isAllowedOriginOrReferer(request)) {
@@ -1499,7 +1612,10 @@ export async function onRequestPost(context) {
 
   // 2. Gom danh sách Gemini API Key hoàn toàn từ biến môi trường phía server (GEMINI_API_KEYS + GEMINI_API_KEY)
   const serverKeys = collectServerGeminiKeys(env);
-  if (serverKeys.length === 0) {
+  const hasProxyUrl = Boolean(
+    env && typeof env.GEMINI_PROXY_URL === "string" && env.GEMINI_PROXY_URL.trim()
+  );
+  if (serverKeys.length === 0 && !hasProxyUrl) {
     console.error("[api/ai] NO_SERVER_KEYS colo=" + cfColo + " model=" + GEMINI_MODEL);
     return jsonResponse(
       {
@@ -1606,12 +1722,23 @@ export async function onRequestPost(context) {
     );
   }
 
-  // 6. Gọi Gemini 3.5 Flash-Lite từ Cloudflare Edge với cơ chế tự xoay vòng nhiều API Key phía server
-  const rotatedServerKeys = rotatePoolWithRandomStart(serverKeys);
-  const failoverOutcome = await callGeminiWithKeyFailover(geminiPayload, rotatedServerKeys, {
-    cfColo: cfColo,
-    serverKeyCount: serverKeys.length
+  // 6. Nếu có GEMINI_PROXY_URL, ưu tiên chuyển tiếp qua proxy ngoài để tránh lỗi GEO_BLOCKED theo colo Edge
+  let failoverOutcome = await callGeminiViaOptionalProxy({
+    env: env,
+    model: GEMINI_MODEL,
+    payload: geminiPayload,
+    friendlyMsg: FRIENDLY_AI_MAINTENANCE_MSG
   });
+
+  // 7. Nếu chưa đặt GEMINI_PROXY_URL, gọi trực tiếp Gemini 3.5 Flash-Lite từ Cloudflare Edge với cơ chế xoay vòng Key
+  if (!failoverOutcome) {
+    const rotatedServerKeys = rotatePoolWithRandomStart(serverKeys);
+    failoverOutcome = await callGeminiWithKeyFailover(geminiPayload, rotatedServerKeys, {
+      cfColo: cfColo,
+      serverKeyCount: serverKeys.length
+    });
+  }
+
   if (!failoverOutcome.ok) {
     const errBody = {
       ok: false,
@@ -1629,6 +1756,7 @@ export async function onRequestPost(context) {
     );
   }
 
+  const activeColo = failoverOutcome.colo || cfColo;
   const geminiData = failoverOutcome.data;
   const rawReplyText =
     (geminiData &&
@@ -1642,13 +1770,13 @@ export async function onRequestPost(context) {
       : "";
 
   if (!rawReplyText.trim()) {
-    console.error("[api/ai] EMPTY_RESPONSE colo=" + cfColo + " model=" + GEMINI_MODEL);
+    console.error("[api/ai] EMPTY_RESPONSE colo=" + activeColo + " model=" + GEMINI_MODEL);
     return jsonResponse(
       {
         ok: false,
         error: FRIENDLY_AI_MAINTENANCE_MSG,
         errorCode: "EMPTY_RESPONSE",
-        colo: cfColo,
+        colo: activeColo,
         serverKeyCount: serverKeys.length,
         model: GEMINI_MODEL,
         providerStatus: 200
