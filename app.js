@@ -2043,6 +2043,38 @@ function syncSlideToolbarUI() {
   if (zoomTextEl) zoomTextEl.textContent = Math.round(entry.zoom * 100) + "%";
 }
 
+let lastRenderedPdfPageTag = "";
+let lastRenderedFullscreenStageSize = { width: 0, height: 0 };
+
+function isPdfViewerFullscreen() {
+  const viewerCard = document.getElementById("native-slide-viewer-container");
+  const fsEl = document.fullscreenElement;
+  return Boolean(fsEl && viewerCard && (fsEl === viewerCard || viewerCard.contains(fsEl)));
+}
+
+function getPdfStageAvailableSize(stage) {
+  const cs = window.getComputedStyle ? window.getComputedStyle(stage) : null;
+  const padX = cs
+    ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0)
+    : 40;
+  const padY = cs
+    ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0)
+    : 32;
+  return {
+    width: Math.max(240, (stage.clientWidth || 900) - padX),
+    height: Math.max(180, (stage.clientHeight || 600) - padY)
+  };
+}
+
+function resetPdfStageScroll(resetHorizontal) {
+  const stage = document.getElementById("pdf-canvas-stage");
+  if (!stage) return;
+  stage.scrollTop = 0;
+  if (resetHorizontal) {
+    stage.scrollLeft = 0;
+  }
+}
+
 function renderVirtualHiDPISlideToCanvas(pageNum, sourceKey) {
   const key = normalizePdfSource(sourceKey || activePdfSource);
   const entry = getPdfCacheEntry(key);
@@ -2056,15 +2088,27 @@ function renderVirtualHiDPISlideToCanvas(pageNum, sourceKey) {
     : Number(matchedLesson.slideStartPage || 1);
   const pageOffset = Math.max(1, pageNum - startPg + 1);
 
-  const stageWidth = Math.max(640, (stage.clientWidth || 920) - 32);
-  const cssWidth = Math.round(stageWidth * entry.zoom);
-  const cssHeight = Math.round(cssWidth * (9 / 16));
+  const avail = getPdfStageAvailableSize(stage);
+  const inFullscreen = isPdfViewerFullscreen();
+  const baseWidth = inFullscreen
+    ? Math.min(avail.width, avail.height * (16 / 9))
+    : Math.max(320, avail.width);
+  const cssWidth = Math.floor(baseWidth * entry.zoom);
+  const cssHeight = Math.floor(cssWidth * (9 / 16));
   const dpr = window.devicePixelRatio || 1;
 
-  canvas.width = Math.round(cssWidth * dpr);
-  canvas.height = Math.round(cssHeight * dpr);
+  canvas.width = Math.floor(cssWidth * dpr);
+  canvas.height = Math.floor(cssHeight * dpr);
   canvas.style.width = cssWidth + "px";
   canvas.style.height = cssHeight + "px";
+
+  const pageTag = key + ":" + pageNum;
+  if (pageTag !== lastRenderedPdfPageTag) {
+    lastRenderedPdfPageTag = pageTag;
+    resetPdfStageScroll(false);
+  } else if (Math.abs(entry.zoom - 1) < 0.001) {
+    resetPdfStageScroll(true);
+  }
 
   const ctx = canvas.getContext("2d");
   ctx.save();
@@ -2204,16 +2248,37 @@ async function renderPdfPageForSource(pageNum, sourceKey) {
       return;
     }
 
-    const unscaledViewport = page.getViewport({ scale: 1 });
-    const availableWidth = Math.max(480, (stage.clientWidth || 900) - 32);
-    const fitWidthScale = (availableWidth / unscaledViewport.width) * entry.zoom;
-    const viewport = page.getViewport({ scale: fitWidthScale });
+    const viewportAt1 = page.getViewport({ scale: 1 });
+    const avail = getPdfStageAvailableSize(stage);
+    const inFullscreen = isPdfViewerFullscreen();
+    const baseScale = inFullscreen
+      ? Math.min(avail.width / viewportAt1.width, avail.height / viewportAt1.height)
+      : Math.max(320, avail.width) / viewportAt1.width;
+    const targetScale = baseScale * entry.zoom;
+    const viewport = page.getViewport({ scale: targetScale });
 
+    const cssWidth = Math.floor(viewport.width);
+    const cssHeight = Math.floor(viewport.height);
     const dpr = window.devicePixelRatio || 1;
     canvas.width = Math.floor(viewport.width * dpr);
     canvas.height = Math.floor(viewport.height * dpr);
-    canvas.style.width = Math.floor(viewport.width) + "px";
-    canvas.style.height = Math.floor(viewport.height) + "px";
+    canvas.style.width = cssWidth + "px";
+    canvas.style.height = cssHeight + "px";
+
+    if (inFullscreen) {
+      lastRenderedFullscreenStageSize = {
+        width: stage.clientWidth || 0,
+        height: stage.clientHeight || 0
+      };
+    }
+
+    const pageTag = key + ":" + safePage;
+    if (pageTag !== lastRenderedPdfPageTag) {
+      lastRenderedPdfPageTag = pageTag;
+      resetPdfStageScroll(false);
+    } else if (Math.abs(entry.zoom - 1) < 0.001) {
+      resetPdfStageScroll(true);
+    }
 
     const ctx = canvas.getContext("2d");
     const transform = dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null;
@@ -11678,6 +11743,7 @@ function bindUIEventListeners() {
   const pageInputEl = document.getElementById("pdf-page-input");
   const zoomInBtn = document.getElementById("pdf-zoom-in-btn");
   const zoomOutBtn = document.getElementById("pdf-zoom-out-btn");
+  const zoomResetBtn = document.getElementById("pdf-zoom-level-text");
   const fullscreenBtn = document.getElementById("pdf-fullscreen-btn");
   const slideViewerCard = document.getElementById("native-slide-viewer-container");
 
@@ -11685,6 +11751,7 @@ function bindUIEventListeners() {
     prevSlideBtn.addEventListener("click", function () {
       const entry = getPdfCacheEntry(activePdfSource);
       if (entry.currentPage > 1) {
+        resetPdfStageScroll(false);
         queueRenderSlidePage(entry.currentPage - 1, true, activePdfSource);
       }
     });
@@ -11693,6 +11760,7 @@ function bindUIEventListeners() {
     nextSlideBtn.addEventListener("click", function () {
       const entry = getPdfCacheEntry(activePdfSource);
       if (entry.currentPage < entry.totalPages) {
+        resetPdfStageScroll(false);
         queueRenderSlidePage(entry.currentPage + 1, true, activePdfSource);
       }
     });
@@ -11702,6 +11770,7 @@ function bindUIEventListeners() {
       const entry = getPdfCacheEntry(activePdfSource);
       const val = parseInt(pageInputEl.value, 10);
       if (!isNaN(val)) {
+        resetPdfStageScroll(false);
         queueRenderSlidePage(Math.max(1, Math.min(entry.totalPages, val)), true, activePdfSource);
       } else {
         pageInputEl.value = entry.currentPage;
@@ -11713,6 +11782,7 @@ function bindUIEventListeners() {
         const entry = getPdfCacheEntry(activePdfSource);
         const val = parseInt(pageInputEl.value, 10);
         if (!isNaN(val)) {
+          resetPdfStageScroll(false);
           queueRenderSlidePage(Math.max(1, Math.min(entry.totalPages, val)), true, activePdfSource);
         }
         pageInputEl.blur();
@@ -11723,6 +11793,10 @@ function bindUIEventListeners() {
     zoomInBtn.addEventListener("click", function () {
       const entry = getPdfCacheEntry(activePdfSource);
       entry.zoom = Math.min(2.25, Math.round((entry.zoom + 0.15) * 100) / 100);
+      if (Math.abs(entry.zoom - 1) < 0.001) {
+        entry.zoom = 1;
+        resetPdfStageScroll(true);
+      }
       queueRenderSlidePage(entry.currentPage, false, activePdfSource);
     });
   }
@@ -11730,6 +11804,18 @@ function bindUIEventListeners() {
     zoomOutBtn.addEventListener("click", function () {
       const entry = getPdfCacheEntry(activePdfSource);
       entry.zoom = Math.max(0.6, Math.round((entry.zoom - 0.15) * 100) / 100);
+      if (Math.abs(entry.zoom - 1) < 0.001) {
+        entry.zoom = 1;
+        resetPdfStageScroll(true);
+      }
+      queueRenderSlidePage(entry.currentPage, false, activePdfSource);
+    });
+  }
+  if (zoomResetBtn) {
+    zoomResetBtn.addEventListener("click", function () {
+      const entry = getPdfCacheEntry(activePdfSource);
+      entry.zoom = 1;
+      resetPdfStageScroll(true);
       queueRenderSlidePage(entry.currentPage, false, activePdfSource);
     });
   }
@@ -11746,13 +11832,37 @@ function bindUIEventListeners() {
   }
 
   document.addEventListener("fullscreenchange", function () {
+    const inPdfFs = isPdfViewerFullscreen();
     if (fullscreenBtn) {
-      fullscreenBtn.textContent = document.fullscreenElement ? "⤓ Thoát Toàn màn hình" : "⛶ Toàn màn hình";
+      fullscreenBtn.textContent = inPdfFs ? "⤓ Thoát Toàn màn hình" : "⛶ Toàn màn hình";
     }
-    setTimeout(function () {
+    const triggerFullscreenRerender = function () {
       const entry = getPdfCacheEntry(activePdfSource);
-      queueRenderSlidePage(entry.currentPage, false, activePdfSource);
+      if (Math.abs(entry.zoom - 1) < 0.001) {
+        resetPdfStageScroll(true);
+      }
+      if (isPdfSlidePanelVisible()) {
+        queueRenderSlidePage(entry.currentPage, false, activePdfSource);
+      }
+    };
+    setTimeout(function () {
+      if (window.requestAnimationFrame) {
+        window.requestAnimationFrame(triggerFullscreenRerender);
+      } else {
+        triggerFullscreenRerender();
+      }
     }, 80);
+    setTimeout(function () {
+      if (!isPdfViewerFullscreen()) return;
+      const stage = document.getElementById("pdf-canvas-stage");
+      if (
+        stage &&
+        (stage.clientWidth !== lastRenderedFullscreenStageSize.width ||
+          stage.clientHeight !== lastRenderedFullscreenStageSize.height)
+      ) {
+        triggerFullscreenRerender();
+      }
+    }, 220);
   });
 
   document.addEventListener("keydown", function (e) {
@@ -11768,10 +11878,16 @@ function bindUIEventListeners() {
 
     if (e.key === "ArrowLeft") {
       e.preventDefault();
-      if (entry.currentPage > 1) queueRenderSlidePage(entry.currentPage - 1, true, activePdfSource);
+      if (entry.currentPage > 1) {
+        resetPdfStageScroll(false);
+        queueRenderSlidePage(entry.currentPage - 1, true, activePdfSource);
+      }
     } else if (e.key === "ArrowRight") {
       e.preventDefault();
-      if (entry.currentPage < entry.totalPages) queueRenderSlidePage(entry.currentPage + 1, true, activePdfSource);
+      if (entry.currentPage < entry.totalPages) {
+        resetPdfStageScroll(false);
+        queueRenderSlidePage(entry.currentPage + 1, true, activePdfSource);
+      }
     }
   });
 

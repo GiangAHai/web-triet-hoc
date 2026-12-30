@@ -649,7 +649,7 @@
                       <div class="slide-toolbar-right">
                         <div class="slide-zoom-pill" aria-label="Thu phóng tài liệu PDF">
                           <button type="button" class="slide-zoom-btn" id="pdf-zoom-out-btn" title="Thu nhỏ (-)" aria-label="Thu nhỏ">−</button>
-                          <span class="slide-zoom-level" id="pdf-zoom-level-text">100%</span>
+                          <button type="button" class="slide-zoom-level" id="pdf-zoom-level-text" title="Đặt lại tỉ lệ 100%" aria-label="Đặt lại tỉ lệ 100%">100%</button>
                           <button type="button" class="slide-zoom-btn" id="pdf-zoom-in-btn" title="Phóng to (+)" aria-label="Phóng to">+</button>
                         </div>
 
@@ -663,7 +663,9 @@
                       <div class="slide-loading-indicator" id="pdf-loading-indicator">
                         ⏳ Đang tải trang tài liệu...
                       </div>
-                      <canvas id="pdf-render-canvas" class="pdf-render-canvas" aria-label="Khung hiển thị tài liệu PDF Triết học Mác - Lênin"></canvas>
+                      <div class="slide-canvas-wrap" id="pdf-canvas-wrap">
+                        <canvas id="pdf-render-canvas" class="pdf-render-canvas" aria-label="Khung hiển thị tài liệu PDF Triết học Mác - Lênin"></canvas>
+                      </div>
                     </div>
 
                     <div class="slide-viewer-footer-hint">
